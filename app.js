@@ -841,10 +841,12 @@ function panelEquipo(){
   const nombre=eq.map(x=>S.nombres[x.id]).filter(Boolean).join(", ")||"Esteban";
   return `<section class="sec"><div class="sec-head"><h3>Pago a ${esc(nombre.split(" ")[0])} · ${mesSolo(S.mes)}</h3></div>
     <div class="list" style="padding:16px;display:grid;gap:16px">
-      <div class="hero-stats" style="grid-template-columns:repeat(3,1fr)">
-        <div class="stat"><div class="big-num num">${fmtH(h)}</div><div class="lbl" style="color:var(--muted)">Horas · antes ${fmtH(hp)}</div></div>
-        <div class="stat"><div class="big-num num">${money(pagoE).replace("$ ","$")}</div><div class="lbl" style="color:var(--muted)">Le pagás</div></div>
-        <div class="stat"><div class="big-num num">${money(vh).replace("$ ","$")}</div><div class="lbl" style="color:var(--muted)">Por hora</div></div>
+      <div class="pago-e">
+        <div class="pago-e-total"><div class="lbl" style="color:var(--muted)">Le pagás</div><div class="big-num num">${money(pagoE).replace("$ ","$")}</div></div>
+        <div class="pago-e-sub">
+          <div><b class="num">${fmtH(h)} h</b><span>Horas · antes ${fmtH(hp)}</span></div>
+          <div><b class="num">${money(vh).replace("$ ","$")}</b><span>Por hora</span></div>
+        </div>
       </div>
       ${S.equipo[0]?(()=>{ const ds=Object.keys(S.equipo[0].dias||{}).filter(k=>S.equipo[0].dias[k]&&k.startsWith(mesKey(now))).sort().reverse().slice(0,7);
         return ds.length?`<div><span class="flabel">Días cargados en ${mesSolo(mesKey(now))}</span><div class="hs-dias">${ds.map(k=>`<span><small>${diaTxt(k)}</small><b class="num">${fmtH(S.equipo[0].dias[k])} h</b></span>`).join("")}</div></div>`:""; })():""}

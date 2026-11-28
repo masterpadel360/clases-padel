@@ -1294,3 +1294,11 @@ html.v2.v2-staff #staffApp .sec-head:has([data-act="mes"]){flex-wrap:wrap;row-ga
 html.v2.v2-staff #staffApp .sec-head:has([data-act="mes"]) h3{white-space:nowrap}
 html.v2.v2-staff #overlay .sec-head :is(h2,h3),html.v2.v2-staff #overlay .sheet:not(.fa2-sheet) .sec-head :is(h2,h3){font-size:17px!important;text-shadow:none!important;color:#18211C!important}
 html.v2.v2-staff #overlay .sheet:not(.fa2-sheet) .sec-head::after{display:none}
+/* Pago a Esteban: total grande en su fila, horas y valor hora abajo (no se pisan) */
+.pago-e{display:grid;gap:12px}
+.pago-e-total .lbl{font-size:13px;font-weight:600;margin-bottom:4px}
+#staffApp .pago-e-total .big-num{font-size:clamp(30px,10vw,42px)!important;white-space:nowrap;line-height:1.05}
+.pago-e-sub{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding-top:12px;border-top:1px solid var(--line-2,rgba(0,0,0,.08))}
+.pago-e-sub>div{display:grid;gap:3px;min-width:0}
+.pago-e-sub b{font-size:clamp(18px,5.6vw,22px);font-weight:600;white-space:nowrap}
+.pago-e-sub span{font-size:12px;color:var(--muted);font-weight:600}
