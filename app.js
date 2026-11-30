@@ -1338,6 +1338,7 @@ function render(){
   const subAl=S.modo!=="profe"&&(S.tab==="alumnos"||S.tab==="recuperar");
   { const fa=$("#fabAs"); if(fa) fa.hidden=true; }
   $("#clubs").hidden=S.modo==="profe"||!["alumnos","agenda","recuperar","hoy"].includes(S.tab);
+  $("#staffApp").dataset.tab=S.tab; // pc.css acomoda cada pestaña en la compu
   { const w=S.esOwner&&S.modo!=="profe"; $("#staffApp").classList.toggle("w",w); $("#staffApp").classList.toggle("w-home",w&&S.tab==="inicio");
     const wm=document.querySelector("#staffApp .wm"); if(wm) wm.textContent=w?({inicio:"Inicio",hoy:"Clases",asist:"Asistencia",alumnos:"Alumnos",recuperar:"Recuperar",dinero:"Mi plata",admin:"Administración",semana:"Agenda"})[S.tab]||"Clases de Pádel":"Clases de Pádel"; }
   let html="";
