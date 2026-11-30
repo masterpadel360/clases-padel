@@ -87,6 +87,25 @@
   html.v2 body #staffApp[data-tab="semana"] #view > * { margin: 0 !important; min-width: 0; }
   html.v2 body #staffApp[data-tab="semana"] #view > :not(.sem-t) { grid-column: 1 / -1; }
 
+  /* Semana entera: un día por columna (lo arma vSemana en app.js) */
+  html.v2 body #staffApp .sem-barra { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  html.v2 body #staffApp .sem-barra > * { margin: 0 !important; }
+  html.v2 body #staffApp .sem-semana { display: grid; gap: 12px; align-items: start; }
+  html.v2 body #staffApp .sem-col { display: grid; gap: 10px; min-width: 0; padding: 10px; border-radius: 22px; background: rgba(31, 61, 46, .04); }
+  html.v2 body #staffApp .sem-col.hoy { background: rgba(31, 61, 46, .10); box-shadow: inset 0 0 0 2px #1F3D2E; }
+  html.v2 body #staffApp .sem-col-h { display: grid; gap: 2px; padding: 4px 6px 2px; }
+  html.v2 body #staffApp .sem-col-h > b { font-size: 16px; }
+  html.v2 body #staffApp .sem-col-h small { font-size: 12.5px; color: #5d6659; }
+  html.v2 body #staffApp .sem-col .sem-t { margin: 0 !important; padding: 10px 10px 12px !important; border-radius: 16px !important; display: grid !important; gap: 8px !important; }
+  html.v2 body #staffApp .sem-col .sem-h, html.v2 body #staffApp .sem-col .sem-al { margin: 0 !important; min-height: 0 !important; }
+  html.v2 body #staffApp .sem-col .sem-h { gap: 6px !important; flex-wrap: wrap; }
+  html.v2 body #staffApp .sem-col .sem-h .num { font-size: 18px !important; }
+  html.v2 body #staffApp .sem-col .sem-h .sem-cat { font-size: 12px !important; order: 5; flex-basis: 100%; text-align: left; padding: 0 !important; margin: 0 !important; min-height: 0 !important; line-height: 1.3; }
+  html.v2 body #staffApp .sem-col .sem-al { gap: 5px !important; }
+  html.v2 body #staffApp .sem-col .sem-al > * { font-size: 13px !important; padding: 5px 9px !important; min-height: 0 !important; border-radius: 10px !important; }
+  html.v2 body #staffApp .sem-col .sem-al small { display: block; font-size: 10.5px !important; }
+  html.v2 body #staffApp .sem-col .w-empty { margin: 6px; font-size: 13px; }
+
   /* ---------- Plata: lo que entra y lo que sale, lado a lado ---------- */
   html.v2 body #staffApp[data-tab="dinero"] #view {
     display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start;
