@@ -55,7 +55,7 @@
     const d = isoDate(prox.fecha);
     return `<section class="v2-ahora" aria-label="Tu próxima clase"><div class="v2-foto"></div><span class="v2-franjas" aria-hidden="true"></span>
       <div class="v2-in">
-        <div class="v2-top"><span class="k">${prox.tipo === "recupera" ? "Próxima clase · recuperación" : "Próxima clase"}</span><span class="v2-vivo"><i></i>Lugar confirmado</span></div>
+        <div class="v2-top"><span class="k">${prox.extra ? "Próxima clase · extra" : prox.tipo === "recupera" ? "Próxima clase · recuperación" : "Próxima clase"}</span><span class="v2-vivo"><i></i>Lugar confirmado</span></div>
         <h1 class="v2-cuando">${DC[d.getDay()]} ${d.getDate()}<br><span>${prox.hora}</span></h1>
         <div class="v2-donde">${lugarTxt(prox.club)}</div>
         ${prox.vuelve || (P.reemp || {})[prox.fecha + "|" + prox.hora] ? `<div class="v2-donde" style="opacity:.8">${prox.vuelve ? "Confirmaste que venís" : "Va otra persona en tu lugar"}</div>` : `<div class="v2-slide" data-f="${prox.fecha}" data-h="${prox.hora}" data-t="${prox.tipo}"><div class="v2-relleno"></div><div class="v2-slide-tx">Deslizá si no podés ir</div>
@@ -86,7 +86,7 @@
   function detalleClase(c, e) {
     if (!c) return "";
     const d = isoDate(c.fecha); const rp = P.reemp[`${c.fecha}|${c.hora}`];
-    const tit = `${DC[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} · ${c.hora}${c.tipo === "recupera" ? " · recuperación" : ""}`;
+    const tit = `${DC[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} · ${c.hora}${c.extra ? " · clase extra" : c.tipo === "recupera" ? " · recuperación" : ""}`;
     let tx = e === "fui" ? '<b class="fui">Fuiste</b> a esta clase.' : e === "falta" ? (c.aus && c.aus.conRecupero ? '<b class="falta">Faltaste.</b> Te quedó para recuperar.' : '<b class="falta">Faltaste.</b>') : e === "prox" ? "<b>Tu próxima clase.</b> Te esperamos." : e === "susp" ? "<b>Clase suspendida.</b> Te queda para recuperar en otro horario." : e === "pasada" ? "Todavía no se cargó la asistencia." : `Clase en ${lugarTxt(c.club)}.`;
     if (rp) tx += ` Va <b>${esc(rp.quien)}</b> en tu lugar.`;
     if (c.vuelve) tx += " Confirmaste que venís.";
@@ -98,7 +98,7 @@
 
   function cuota(a) {
     const mes = a.pruebaPagos && mesKey(now) < PAGO_DESDE ? PAGO_DESDE : mesKey(now); const est = estPago(a, mes); /* pruebaPagos: Gabriel deja probar el pago de noviembre antes */ const monto = montoMes(a, mes); const n = clasesMes(a, mes);
-    const pm = (a.pagos || {})[mes] || {}; const det = ajusteDe(a, mes) !== null ? esc(pm.nota || "Monto acordado") : `${n} clases`;
+    const pm = (a.pagos || {})[mes] || {}; const xs = extrasTxt(a, mes); const det = (ajusteDe(a, mes) !== null ? esc(pm.nota || "Monto acordado") : `${n} clases`) + (xs ? ` + ${xs}` : "");
     const deuda = mesesPago().filter(m => m !== mes && conPlazo(m) && estPago(a, m) !== "pagado");
     const vence = new Date(now.getFullYear(), now.getMonth(), DIA_PAGO); const dias = Math.ceil((vence - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / DIA_MS);
     const plazo = conPlazo(mes); const frac = plazo ? Math.max(0, Math.min(1, dias / DIA_PAGO)) : 1;
@@ -137,6 +137,7 @@
       ${avisosArriba(a, "inicio")}
       ${hero(prox)}
       ${sumarDia()}
+      ${claseExtra()}
       ${tarjetaNotif("alumno")}
       ${claveAviso()}
       ${tusClases(a, cl, marcas, proxKey)}
@@ -160,6 +161,10 @@
       : `<div class="v2-sumar-res"><b>Gabriel no pudo sumarte los ${dTxt(s)}</b><span>${s.motivo ? esc(s.motivo) : "Escribile y vemos otro horario."}</span><button data-pa="sumarVisto" data-id="${s.id}">Entendido</button></div>`).join("");
     return `${avisos}<section class="v2-sumar"><button class="v2-sumar-b" data-pa="sumar"><span class="v2-sumar-i">+1</span><span class="v2-sumar-t"><b>Sumá un día más</b><small>Entrená más veces por semana. Elegí el horario y Gabriel te lo confirma.</small></span><span class="v2-sumar-go">›</span></button>
       ${pen.map(s => `<div class="v2-sumar-pen"><span>⏳ Pediste sumar los <b>${dTxt(s)}</b>. Esperando a Gabriel.</span><button data-pa="sumarCancelar" data-id="${s.id}">Cancelar</button></div>`).join("")}</section>`;
+  }
+  // Tarjeta para sumar una clase extra esta semana (si hay lugar de su nivel). Se cobra aparte, en la cuota del mes que viene.
+  function claseExtra() {
+    return `<section class="v2-sumar"><button class="v2-sumar-b ex" data-pa="extra"><span class="v2-sumar-i">🔥</span><span class="v2-sumar-t"><b>¿Esta semana al vicio?</b><small>Sumá una clase extra donde haya lugar. Se cobra aparte, en la cuota del mes que viene.</small></span><span class="v2-sumar-go">›</span></button></section>`;
   }
   // Avisos importantes arriba de todo, en todas las pantallas.
   function avisosArriba(a, tab) {
@@ -326,7 +331,7 @@
     const acc = c.aus || c.vuelve || c.susp ? "" : rp ? `<button class="v2-mini" data-pa="reempNo" data-f="${c.fecha}" data-h="${c.hora}">Cancelar</button>`
       : `<button class="v2-mini rojo" data-pa="novoy" data-f="${c.fecha}" data-h="${c.hora}" data-t="${c.tipo}">No voy</button>`;
     return `<div class="v2-ficha${c.aus ? " off" : ""}"><div class="v2-fecha"><span>${DC[d.getDay()]}</span><b>${d.getDate()}</b></div>
-      <div class="v2-ficha-tx"><b>${c.hora}${c.tipo === "recupera" ? ' <i class="v2-tag">Recuperación</i>' : ""}</b><span>${lugarTxt(c.club)} · ${fechaRel(c.fecha)}</span>${estado}</div>
+      <div class="v2-ficha-tx"><b>${c.hora}${c.extra ? ' <i class="v2-tag">Clase extra</i>' : c.tipo === "recupera" ? ' <i class="v2-tag">Recuperación</i>' : ""}</b><span>${lugarTxt(c.club)} · ${fechaRel(c.fecha)}</span>${estado}</div>
       <div class="v2-ficha-acc">${acc}</div></div>`;
   }
   window.vAusencias = function (a, wa) {
@@ -369,18 +374,26 @@
     </div>`;
   };
 
+  // "Fuiste a una clase extra el mar 2/12: por eso se te cobra una clase más."
+  function detExtras(a, m) {
+    const l = extrasCobro(a, m); if (!l.length) return "";
+    const tot = l.reduce((x, v) => x + precioExtra(a, v), 0);
+    return `<div class="v2-extra-det"><b>＋ ${l.length === 1 ? "Clase extra" : l.length + " clases extra"}</b>
+      ${l.map(v => { const d = isoDate(v.fecha); return `<span>Fuiste el ${DC[d.getDay()].toLowerCase()} ${d.getDate()}/${d.getMonth() + 1} a las ${v.hora}, fuera de tu día · ${money(precioExtra(a, v)).replace(/\$\s+/, "$")}</span>`; }).join("")}
+      <small>Por eso tu cuota tiene ${l.length === 1 ? "una clase más" : l.length + " clases más"} (${money(tot).replace(/\$\s+/, "$")}).</small></div>`;
+  }
   /* ---- Pagos ---- */
   window.vPagos = function (a, wa) {
     const mes = mesKey(now); const meses = mesesPago();
     const otros = meses.filter(m => m !== mes && conPlazo(m));
     return `<div class="v2">${cabecera(a, estPago(a, mes))}${avisosArriba(a, "pagos")}
-      <section class="v2-sec"><div class="v2-head"><h2>Tu cuota</h2><span class="k">${MESN[now.getMonth()]}</span></div>${cuota(a)}
+      <section class="v2-sec"><div class="v2-head"><h2>Tu cuota</h2><span class="k">${MESN[now.getMonth()]}</span></div>${cuota(a)}${detExtras(a, mes)}
         ${P.info.alias ? `<div class="v2-alias"><span><span class="k">Alias para transferir</span><b>${esc(P.info.alias)}</b></span><button class="v2-mini" data-pa="alias">Copiar alias</button></div>` : ""}
       </section>
       ${otros.length ? `<section class="v2-sec"><div class="v2-head"><h2>Meses anteriores</h2><span class="k">${otros.length} sin pagar</span></div>
         <div class="v2-fichas">${otros.map(m => { const est = estPago(a, m); const n = clasesMes(a, m); const aj = ajusteDe(a, m) !== null; const p = (a.pagos || {})[m] || {}; const c = P.comps[m];
           return `<div class="v2-ficha ${est === "vencido" ? "venc" : ""}"><div class="v2-fecha"><span>${MESN[Number(m.slice(5, 7)) - 1].slice(0, 3)}</span><b>${m.slice(2, 4)}</b></div>
-            <div class="v2-ficha-tx"><b>${money(montoMes(a, m)).replace(/\$\s+/, "$")}</b><span>${aj ? (p.nota ? esc(p.nota) : "Monto acordado") : (precioEn(a, m) ? `${n} clases × ${money(precioEn(a, m)).replace(/\$\s+/, "$")}` : `${n} clases`)}</span>
+            <div class="v2-ficha-tx"><b>${money(montoMes(a, m)).replace(/\$\s+/, "$")}</b><span>${aj ? (p.nota ? esc(p.nota) : "Monto acordado") : (precioEn(a, m) ? `${n} clases × ${money(precioEn(a, m)).replace(/\$\s+/, "$")}` : `${n} clases`)}${extrasTxt(a, m) ? ` + ${extrasTxt(a, m)}` : ""}</span>
               ${est === "vencido" ? `<span class="st falta">Vencida el ${pagoVence(m)}</span>` : c && c.estado === "rechazado" ? '<span class="st falta">No se pudo confirmar el comprobante</span>' : ""}</div>
             <div class="v2-ficha-acc"><button class="v2-mini rojo" data-pa="pagar" data-m="${m}">Pagar</button></div></div>`; }).join("")}</div></section>` : ""}
       <section class="v2-sec"><div class="v2-head"><h2>Cómo pagar</h2></div>

@@ -135,7 +135,7 @@ function misClases(dias = 14, rango = null) {
     const d = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate() + i); const f = toISO(d);
     (a.horarios || []).filter(h => h.dia === d.getDay() && !(h.desde && h.desde > f)).forEach(h => out.push({ fecha: f, hora: h.hora, club: clubH(a, h), nivel: h.nivel || a.categoria || "", tipo: "fija" }));
   }
-  P.avisos.filter(v => v.tipo === "recupera" && v.fecha >= toISO(ini) && !esVuelta(v.fecha, v.hora)).forEach(v => out.push({ fecha: v.fecha, hora: v.hora, club: v.club, nivel: v.nivel || "", tipo: "recupera" }));
+  P.avisos.filter(v => v.tipo === "recupera" && v.fecha >= toISO(ini) && !esVuelta(v.fecha, v.hora)).forEach(v => out.push({ fecha: v.fecha, hora: v.hora, club: v.club, nivel: v.nivel || "", tipo: "recupera", extra: v.extra === true }));
   return out.filter(c => inicioDe(c.fecha, c.hora).getTime() > corte && (!a.inicio || c.fecha >= a.inicio))
     .map(c => { const vuelve = esVuelta(c.fecha, c.hora); return { ...c, vuelve, susp: esSusp(c.club, c.fecha, c.hora), aus: vuelve ? null : P.avisos.find(v => v.tipo === "ausencia" && v.fecha === c.fecha && v.hora === c.hora) }; })
     .sort((x, y) => (x.fecha + x.hora).localeCompare(y.fecha + y.hora));
@@ -347,7 +347,7 @@ function vPagos(a, wa) {
   <section class="sec" style="margin-top:4px"><div class="sec-head"><h3>Pagos</h3></div>
     <div class="list">${mesesPago().map(m => { const n = clasesMes(a, m); const tot = montoMes(a, m); const aj = ajusteDe(a, m) !== null; const ex = extraDias(a, m).length;
       const p = (a.pagos || {})[m] || {}; const est = estPago(a, m); const ok = est === "pagado"; const c = P.comps[m];
-      return `<div class="row" style="flex-wrap:wrap"><span class="main"><span class="name" style="text-transform:capitalize">${mesLbl(m)}</span><span class="meta">${aj ? (p.nota ? esc(p.nota) : "Monto acordado") : `${n} clases x ${money(precioEn(a, m))}${ex ? " · incluye clase extra" : ""}`}${ok && c && c.estado === "enviado" ? " · comprobante enviado" : ""}</span></span>
+      return `<div class="row" style="flex-wrap:wrap"><span class="main"><span class="name" style="text-transform:capitalize">${mesLbl(m)}</span><span class="meta">${aj ? (p.nota ? esc(p.nota) : "Monto acordado") : `${n} clases x ${money(precioEn(a, m))}${ex ? " · incluye clase extra" : ""}`}${extrasTxt(a, m) ? ` · + ${extrasTxt(a, m)}` : ""}${ok && c && c.estado === "enviado" ? " · comprobante enviado" : ""}</span></span>
         <span style="display:grid;justify-items:end;gap:6px"><b class="num">${money(tot)}</b>${ok ? `<span class="tag" style="background:var(--ok-soft);color:var(--ok)">PAGADO ✓</span>` : conPlazo(m) ? `<button class="btn pri" data-pa="pagar" data-m="${m}" style="padding:8px 18px">Pagar</button>` : `<span class="small muted" style="text-align:right">Lo arreglás<br>con Gabriel</span>`}</span>
         ${c && c.estado === "rechazado" && !ok ? `<span class="small" style="flex-basis:100%;color:var(--warn);font-weight:700">Gabriel no pudo confirmar el comprobante. Volvé a mandarlo.</span>` : ""}
         ${est === "vencido" ? `<span class="small" style="flex-basis:100%;color:var(--warn);font-weight:700"><span class="tag" style="background:var(--warn-soft);color:var(--warn)">VENCIDO</span> Venció el ${pagoVence(m)}. Pagalo cuanto antes.</span>` : !ok && conPlazo(m) ? `<span class="small muted" style="flex-basis:100%">Tenés hasta el <b>${pagoVence(m)}</b> para pagar.</span>` : ""}</div>`; }).join("")}</div>
@@ -529,7 +529,10 @@ const conRecuperoSi = (fecha, hora) => inicioDe(fecha, hora).getTime() - Date.no
 // Hasta cuándo vale la clase que le vuelve: una recuperación cancelada conserva su vencimiento original.
 const venceSiCancela = (fecha, hora, tipo) => tipo === "recupera" ? ((P.avisos.find(v => v.tipo === "recupera" && v.fecha === fecha && v.hora === hora) || {}).vence || venceDe(hoyISO)) : venceDe(fecha);
 async function avisarNoVoy(fecha, hora, tipo, ctx) {
-  const a = ctx ? ctx.a : P.a; const avs = ctx ? ctx.avisos : P.avisos; const ini = inicioDe(fecha, hora); const con = conRecuperoSi(fecha, hora, tipo);
+  const a = ctx ? ctx.a : P.a; const avs = ctx ? ctx.avisos : P.avisos; const ini = inicioDe(fecha, hora);
+  // Clase extra: si la cancela no le queda nada para recuperar (con 24 h no se cobra; si no, se cobra igual).
+  const esEx = tipo === "recupera" && !!avs.find(v => v.tipo === "recupera" && v.extra === true && v.fecha === fecha && v.hora === hora);
+  const con = esEx ? false : conRecuperoSi(fecha, hora, tipo);
   const d = isoDate(fecha); const hFija = (a.horarios || []).find(x => x.dia === d.getDay() && x.hora === hora);
   const avId = `${a.id}_${fecha}_${hhmmDe(hora)}_ausencia`; const club = tipo === "recupera" ? ((avs.find(v => v.tipo === "recupera" && v.fecha === fecha && v.hora === hora) || {}).club || clubH(a, hFija)) : clubH(a, hFija);
   const cid = cupoId(club, fecha, hora);
@@ -541,7 +544,7 @@ async function avisarNoVoy(fecha, hora, tipo, ctx) {
     // (El aviso no se lee acá: si no existe, las reglas no dejan leerlo. Si ya existía, el servidor rechaza crearlo de nuevo y lo confirmamos abajo.)
     const [aS, cS] = [await tx.get(aRef), await tx.get(cRef)];
     const c = cS.exists ? cS.data() : {};
-    tx.set(vRef, { alumnoId: a.id, uid: P.uid, nombre: a.nombre, club, fecha, hora, hhmm: hhmmDe(hora), dia: d.getDay(), nivel: "", tipo: "ausencia", conRecupero: con, inicio: firebase.firestore.Timestamp.fromDate(ini), creado: firebase.firestore.FieldValue.serverTimestamp(), visto: false, contado: false });
+    tx.set(vRef, { alumnoId: a.id, uid: P.uid, nombre: a.nombre, club, fecha, hora, hhmm: hhmmDe(hora), dia: d.getDay(), nivel: "", tipo: "ausencia", conRecupero: con, ...(esEx ? { extra: true } : {}), inicio: firebase.firestore.Timestamp.fromDate(ini), creado: firebase.firestore.FieldValue.serverTimestamp(), visto: false, contado: false });
     tx.set(cRef, { club, fecha, hora, dia: d.getDay(), aus: (c.aus || 0) + 1, rec: c.rec || 0, ultimo: avId, ...(c.nivel ? { nivel: c.nivel } : {}) });
     if (con) tx.update(aRef, { recuperar: ((aS.data() || {}).recuperar || 0) + 1, ultimoAviso: avId });
     return con;
@@ -572,6 +575,54 @@ async function reservarRec(fecha, hora, clubElegido, ctx) {
     // Guardamos hasta cuándo valía la clase que usa: si después cancela con 24 h, le vuelve con esa misma fecha.
     tx.update(aRef, { recuperar: rec - 1, ultimoAviso: avId });
   }));
+}
+/* ---------- Clase extra: entrenar un día más esta semana, si hay lugar de su nivel ----------
+   No descuenta clases para recuperar: se cobra una clase más en la cuota del mes siguiente. */
+function opcionesExtra(dias = 8) {
+  const a = P.a; if (!a) return [];
+  const mios = new Set((a.horarios || []).map(h => `${clubH(a, h)}|${h.dia}|${h.hora}`)); const cats = catsDe(a); const cl = clubsDe(a); const out = [];
+  for (let i = 0; i < dias; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i); const f = toISO(d);
+    Object.entries(P.turnos).forEach(([k, t]) => {
+      const [club, dia, hora] = k.split("|");
+      if (!cl.has(club) || Number(dia) !== d.getDay() || mios.has(`${club}|${dia}|${hora}`)) return;
+      if (cats.size && !nivelOk(t, cats, club, f, hora)) return;
+      if (esSusp(club, f, hora)) return;
+      if (P.avisos.some(v => v.tipo === "recupera" && v.fecha === f && v.hora === hora)) return;
+      // Un turno vacío de la punta no se abre para una clase extra (sí si ya lo abrió alguien).
+      const c = P.cupos[cupoId(club, f, hora)] || {}; if (t.punta && !((c.rec || 0) - (c.aus || 0) > 0)) return;
+      if (inicioDe(f, hora).getTime() - Date.now() < anticipacionMs(false)) return;
+      const libres = libresDe(club, f, hora); if (libres > 0) out.push({ club, fecha: f, hora, nivel: t.nivel, dia: d.getDay(), libres });
+    });
+  }
+  return out.sort((x, y) => (x.fecha + x.hora).localeCompare(y.fecha + y.hora));
+}
+async function reservarExtra(fecha, hora, club) {
+  const a = P.a; const d = isoDate(fecha); const t = P.turnos[`${club}|${d.getDay()}|${hora}`] || {};
+  const avId = `${a.id}_${fecha}_${hhmmDe(hora)}_recupera`; const cid = cupoId(club, fecha, hora); const cupo = P.info.cupo || CUPO;
+  if (esSusp(club, fecha, hora)) throw { code: "susp" };
+  if (P.avisos.some(v => v.id === avId)) throw { code: "ya" };
+  const vRef = fdb.doc("avisos/" + avId);
+  await guardarSeguro(vRef, "recupera", () => fdb.runTransaction(async tx => {
+    const aRef = fdb.doc("alumnos/" + a.id), cRef = fdb.doc("cupos/" + cid), tRef = fdb.doc("publico/turnos");
+    const [aS, cS, tS] = [await tx.get(aRef), await tx.get(cRef), await tx.get(tRef)];
+    const base = ((tS.data() || {}).t || {})[`${club}|${d.getDay()}|${hora}`]; const c = cS.exists ? cS.data() : {};
+    if (!base || cupo - base.n + (c.aus || 0) - (c.rec || 0) < 1) throw { code: "lleno" };
+    if (inicioDe(fecha, hora).getTime() - Date.now() < anticipacionMs(false)) throw { code: "tarde" };
+    tx.set(vRef, { alumnoId: a.id, uid: P.uid, nombre: a.nombre, club, fecha, hora, hhmm: hhmmDe(hora), dia: d.getDay(), nivel: t.nivel || "", tipo: "recupera", extra: true, precio: precioEn(a, fecha.slice(0, 7)) || 0, conRecupero: false, inicio: firebase.firestore.Timestamp.fromDate(inicioDe(fecha, hora)), creado: firebase.firestore.FieldValue.serverTimestamp(), visto: false, contado: false });
+    tx.set(cRef, { club, fecha, hora, dia: d.getDay(), aus: c.aus || 0, rec: (c.rec || 0) + 1, ultimo: avId, ...(c.nivel ? { nivel: c.nivel } : {}) });
+    tx.update(aRef, { ultimoAviso: avId });
+  }));
+}
+function abrirExtra() {
+  const a = P.a; const ops = opcionesExtra(); const pr = precioEn(a, mesKey(now));
+  const DC = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+  openSheet(`<div style="display:grid;gap:6px"><h2 class="disp">Sumá una clase extra</h2>
+    <p class="small" style="margin:0">¿Esta semana tenés ganas de jugar más? Elegí un horario con lugar. ${pr ? `Se te cobra <b>una clase más (${money(pr)})</b>` : "Se te cobra <b>una clase más</b>"} en la cuota del mes que viene.</p></div>
+    ${ops.length ? `<div class="v2-fila ex">${ops.slice(0, 16).map(o => { const d = isoDate(o.fecha); return `<button class="v2-turno" data-pa="extraRes" data-f="${o.fecha}" data-h="${o.hora}" data-c="${o.club}"><span class="d">${DC[d.getDay()]} ${d.getDate()}</span><span class="h">${o.hora}</span><span class="l"><b>${o.libres}</b> ${o.libres === 1 ? "lugar libre" : "lugares libres"}${clubsDe(a).size > 1 ? " · " + clubTxt(o.club) : ""}</span></button>`; }).join("")}</div>`
+      : `<div class="empty">Esta semana no quedan lugares libres de tu nivel. Probá en unos días.</div>`}
+    <p class="small muted" style="margin:0">Si después no podés ir, avisá con 24 h y no se cobra.</p>
+    <div class="btns"><span></span><button class="btn sec2" data-pa="cerrar">Cerrar</button></div>`);
 }
 // Hermanos (cuenta familiar) que tienen esa misma clase y todavía no avisaron.
 function famLista() { return Object.values(P.fam || {}).filter(o => o.a && o.a.activo !== false); }
@@ -609,6 +660,12 @@ document.addEventListener("click", async e => {
   if (pa === "novoy") {
     const { f, h, t } = b.dataset; const con = conRecuperoSi(f, h, t); const herm = hermanosNoVoy(f, h);
     const cuando = `${fechaRel(f).toLowerCase() === "hoy" ? "hoy" : "el " + fechaLarga(f).toLowerCase()} a las ${h}`;
+    if (t === "recupera" && P.avisos.some(v => v.tipo === "recupera" && v.extra === true && v.fecha === f && v.hora === h)) {
+      confirmar(`¿Cancelás la clase extra ${cuando}?`, con ? "Como avisás con más de 24 horas, <b>no se te cobra</b>." : '<b style="color:var(--warn)">Faltan menos de 24 horas: la clase extra se cobra igual.</b> Podés avisar igual.',
+        "Cancelar la clase extra", async () => { await avisarNoVoy(f, h, t);
+          return { titulo: "Listo, cancelada", texto: con ? "No se te cobra." : "Quedó registrado. Como fue con menos de 24 horas, se cobra igual.", msg: `Hola Gabi, ¿cómo estás? Soy ${P.a.nombre}. Cancelé la clase extra de ${cuando}. Avisé por la app.` }; });
+      return;
+    }
     confirmar(`¿No venís ${cuando}?`,
       t === "recupera" ? (con ? `Como avisás con más de 24 horas, <b>la clase te vuelve</b> y la podés recuperar en otro horario hasta el <b>${fechaDM(venceSiCancela(f, h, t))}</b>.`
           : '<b style="color:var(--warn)">Faltan menos de 24 horas: si no venís, esta recuperación se pierde.</b> Podés avisar igual.')
@@ -647,6 +704,16 @@ document.addEventListener("click", async e => {
       return { titulo: "¡Reservado!", texto: `Te esperamos ${cuando}.`, msg: `Hola Gabi, ¿cómo estás? Soy ${P.a.nombre}. Reservé por la app para recuperar ${cuando}.` };
     });
     { const sh = $("#pErr"); if (hermR.length && sh) sh.insertAdjacentHTML("beforebegin", famChecks(hermR, "¿Recupera también?")); }
+    return;
+  }
+  if (pa === "extra") { abrirExtra(); return; }
+  if (pa === "extraRes") {
+    const { f, h, c } = b.dataset; const cuando = `${fechaRel(f).toLowerCase() === "hoy" ? "hoy" : "el " + fechaLarga(f).toLowerCase()} a las ${h}`;
+    const pr = precioEn(P.a, f.slice(0, 7)); const mc = mesSolo(mesCobroExtra(f));
+    confirmar(`¿Clase extra ${cuando}?`, `Te guardamos el lugar. Se te suma <b>una clase${pr ? ` (${money(pr)})` : ""}</b> a la cuota de <b>${mc}</b>. Si no podés ir, avisá con 24 h y no se cobra.`, "Reservar", async () => {
+      await reservarExtra(f, h, c);
+      return { titulo: "¡Reservado!", texto: `Te esperamos ${cuando}. Se suma a tu cuota de ${mc}.`, msg: `Hola Gabi, ¿cómo estás? Soy ${P.a.nombre}. Reservé una clase extra por la app ${cuando}.` };
+    });
     return;
   }
   if (pa === "varias") { abrirVarias(); return; }

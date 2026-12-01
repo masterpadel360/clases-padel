@@ -200,6 +200,8 @@ async function iniciarStaff(perfil, u) {
     db.collection("asistencia").where("fecha", ">=", toISO(d)).onSnapshot(snap => { S.asHist = {}; snap.docs.forEach(x => { const v = x.data(); if (v.club === "JUMP") S.asHist[v.fecha] = { ...(v.marcas || {}) }; }); vis(); }, () => {}); }
   { const d = new Date(now); d.setDate(d.getDate() - 45);
     db.collection("avisos").where("fecha", ">=", toISO(d)).onSnapshot(snap => { S.avisos = snap.docs.map(x => ({ id: x.id, ...x.data() })); vis(); }, () => {}); }
+  // Clases extra (y sus cancelaciones) de siempre: se cobran en la cuota del mes siguiente.
+  db.collection("avisos").where("extra", "==", true).onSnapshot(snap => { S.extrasAv = snap.docs.map(x => ({ id: x.id, ...x.data() })); vis(); }, e => console.error(e));
   if (S.esOwner) {
     db.doc("gestion/cancha").onSnapshot(d => { S.cancha = d.exists ? d.data() : {}; vis(); }, () => {});
     db.collection("solicitudes").onSnapshot(sn => { S.solic = sn.docs.map(d => ({ id: d.id, ...d.data() })); vis(); }, () => {});

@@ -26,6 +26,12 @@ REGLAS DE LAS CLASES
 - Las clases que se venían debiendo de antes de noviembre 2026 se pueden recuperar durante todo noviembre.
 - Si entrenás 2 horas el mismo día, cuentan como 2 clases.
 
+CLASE EXTRA (entrenar un día más, sin tener nada para recuperar)
+- Si una semana tenés ganas de jugar más, en Inicio tocás "¿Esta semana al vicio?" y elegís un horario con lugar de tu nivel. Es una clase extra: no usa clases para recuperar.
+- La clase extra se cobra aparte: se suma una clase más a la cuota del mes que viene (ej. una clase extra en diciembre va en la cuota de enero). En Pagos aparece qué día fuiste.
+- Si después no podés ir, avisá con 24 h o más y no se cobra. Con menos de 24 h, o si no vas, se cobra igual.
+- Una clase extra no es una recuperación: si la cancelás no te queda nada para recuperar.
+
 DÓNDE Y CUÁNDO SE PUEDE RECUPERAR
 - En "Recuperá" la app te muestra solo los horarios donde podés ir: de tu club, que se ajustan a tu nivel, con lugar libre y antes de que se te venza la clase. Si un horario aparece ahí, podés ir: lo tocás y queda reservado. Si no aparece, es porque no corresponde (no tiene lugar, no es de tu nivel o ya pasó el plazo).
 - Para saber qué horarios tiene un alumno para recuperar, usá SOLO la lista de horarios libres que viene en su información. No le ofrezcas otros horarios ni le digas que pida uno que no está en la lista.

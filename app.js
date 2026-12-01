@@ -78,7 +78,31 @@ function clasesCobro(a,m=S.mes){ return Number(a.clasesFijas)>0?Number(a.clasesF
 function cuotaMes(a,m=S.mes){ const p=precioEn(a,m); return p>0 ? clasesCobro(a,m)*p : (a.cuota||0); }
 function extraDias(a,m=S.mes){ if(Number(a.clasesFijas)>0) return []; return (a.horarios||[]).map(h=>Number(h.dia)).filter(d=>ocurrencias(d,m)===5); }
 function ajusteDe(a,m=S.mes){ const p=a.pagos&&a.pagos[m]; return p&&typeof p.ajuste==="number"?p.ajuste:null; }
-function montoMes(a,m=S.mes){ const aj=ajusteDe(a,m); return aj!==null?aj:cuotaMes(a,m); }
+/* ---------- Clase extra: viene a un turno fuera de su día sin tener nada para recuperar, y se cobra aparte ----------
+   Es una reserva "recupera" con extra:true: ocupa el lugar igual, pero no descuenta clases para recuperar.
+   Se cobra en la cuota del MES SIGUIENTE (ej. una clase extra del 2/12 va en la cuota de enero).
+   Si avisa que no va con 24 h o más, no se cobra. Si avisa tarde o no va, se cobra igual. */
+const mesCobroExtra=f=>mesSig(String(f).slice(0,7));
+function avisosExtraDe(a){
+  if(window.MODO_STAFF) return S.extrasAv||[];
+  if(typeof P==="undefined") return [];
+  if(P.a&&P.a.id===a.id) return P.avisos||[];
+  return ((P.fam||{})[a.id]||{}).avisos||[];
+}
+const msTs=t=>t&&typeof t.toMillis==="function"?t.toMillis():t&&t.seconds?t.seconds*1000:Date.now();
+// La canceló con 24 h o más de anticipación: no se cobra.
+function extraAnulada(v,L){ const c=L.find(x=>x.tipo==="ausencia"&&x.alumnoId===v.alumnoId&&x.fecha===v.fecha&&x.hora===v.hora); if(!c) return false;
+  const ini=v.inicio?msTs(v.inicio):isoDate(v.fecha).getTime(); return ini-msTs(c.creado)>=24*3600*1000; }
+const precioExtra=(a,v)=>typeof v.precio==="number"&&v.precio>0?v.precio:precioEn(a,String(v.fecha).slice(0,7));
+// Clases extra que se cobran en la cuota del mes m.
+function extrasCobro(a,m=S.mes){ const L=avisosExtraDe(a).filter(v=>v.alumnoId===a.id&&v.extra===true);
+  return L.filter(v=>v.tipo==="recupera"&&mesCobroExtra(v.fecha)===m&&!extraAnulada(v,L)).sort((x,y)=>(x.fecha+x.hora).localeCompare(y.fecha+y.hora)); }
+const montoExtras=(a,m=S.mes)=>extrasCobro(a,m).reduce((s,v)=>s+precioExtra(a,v),0);
+// Texto corto: "clase extra del mar 2/12" / "2 clases extra (2/12 y 9/12)".
+function extrasTxt(a,m=S.mes){ const l=extrasCobro(a,m); if(!l.length) return "";
+  const f=v=>{ const d=isoDate(v.fecha); return `${d.getDate()}/${d.getMonth()+1}`; };
+  return l.length===1?`clase extra del ${f(l[0])}`:`${l.length} clases extra (${l.map(f).join(", ")})`; }
+function montoMes(a,m=S.mes){ const aj=ajusteDe(a,m); return (aj!==null?aj:cuotaMes(a,m))+montoExtras(a,m); }
 function cobradoDe(a,m=S.mes){ const p=a.pagos[m]; const aj=ajusteDe(a,m); return aj!==null?aj:(p.monto||cuotaMes(a,m)); }
 function horarioTxt(a){ const dos=clubsDe(a).size>1; return (a.horarios||[]).map(h=>`${DIAS[h.dia]} ${h.hora}${dos?` (${CLUB_LBL[clubH(a,h)]})`:""}`).join(" · ") || "Sin horario"; }
 
@@ -282,9 +306,9 @@ function msgCobro(a){
   const alias = S.cfg.alias ? ` Podés transferir al alias ${S.cfg.alias}.` : "";
   const aj=ajusteDe(a);
   if(aj!==null){ const na=precioEn(a)?aj/precioEn(a):0;
-    if(na>0&&Number.isInteger(na)) return fill(tpl("cobro"),{nombre:nombreCorto(a.nombre),mes:mesSolo(S.mes),clases:na,precio:money(precioEn(a)),total:money(aj),extra:"",alias});
-    return `Hola ${nombreCorto(a.nombre)}, ¿cómo estás? Te paso lo de ${mesSolo(S.mes)}: el total es ${money(aj)}.${alias}`.trim(); }
-  return fill(tpl("cobro"),{nombre:nombreCorto(a.nombre),mes:mesSolo(S.mes),clases:n,precio:money(precioEn(a)),total:money(cuotaMes(a)),extra,alias});
+    if(na>0&&Number.isInteger(na)) return fill(tpl("cobro"),{nombre:nombreCorto(a.nombre),mes:mesSolo(S.mes),clases:na,precio:money(precioEn(a)),total:money(aj+montoExtras(a)),extra:extrasTxt(a)?` + ${extrasTxt(a)} (${money(montoExtras(a))})`:"",alias});
+    return `Hola ${nombreCorto(a.nombre)}, ¿cómo estás? Te paso lo de ${mesSolo(S.mes)}: el total es ${money(aj+montoExtras(a))}${extrasTxt(a)?` (incluye ${extrasTxt(a)})`:""}.${alias}`.trim(); }
+  const xs=extrasTxt(a); return fill(tpl("cobro"),{nombre:nombreCorto(a.nombre),mes:mesSolo(S.mes),clases:n,precio:money(precioEn(a)),total:money(cuotaMes(a)+montoExtras(a)),extra:extra+(xs?` + ${xs} (${money(montoExtras(a))})`:""),alias});
 }
 function msgLluvia(a,hora){
   const h = hora || ((a.horarios||[]).find(x=>x.dia===now.getDay())||{}).hora || "";
@@ -585,7 +609,7 @@ function alRow(a){
   const p=pago(a); const c=montoMes(a); const aj=ajusteDe(a)!==null; const ex=extraDias(a).length; const ae=accesoEst(a);
   return `<div class="row ${a.activo===false?"is-pausa":p?"is-ok":c>0?"is-debe":""}${ae&&ae!=="sin"?" acc-on":""}" data-k="${a.id}"${ae&&ae!=="sin"?' style="background:#e4e8dc"':""}><button class="main" data-act="editA" data-id="${a.id}">
     <span class="name">${esc(a.nombre)}</span>
-    <span class="meta">${ae&&S.fPago!=="notif"?ACC_TAG[ae]:""}${esNuevo(a)?`<span class="tag t-nuevo" style="background:#13834f;color:#fff">Nuevo · arrancó ${fechaDM(arranqueDe(a))}</span>`:""}${tagsClub(a)}${a.activo!==false&&(S.modo==="profe"?sinCat(a):faltaDe(a).length)?`<span class="tag t-falta" style="background:var(--k-amb,#b86e00);color:#fff">${S.modo==="profe"||(faltaDe(a).length===1&&sinCat(a))?"Sin categoría":"Falta "+faltaDe(a).join(", ")}</span>`:""}${recN(a)>0?`<span class="tag rec">Recupera ${recN(a)}</span>`:""}<span>${esc(horarioTxt(a))}</span>${ex&&!aj&&c?"<span>Con clase extra</span>":""}${aj?'<span style="color:var(--sun)">Monto ajustado</span>':""}${a.activo===false?"<span>· Pausado</span>":""}${S.fPago==="app"?`<span class="tag no">${(S.usuarios||[]).some(u=>u.alumnoId===a.id)?"No entró":"Sin usuario"}</span>`:""}${S.fPago==="notif"?'<span class="tag no">🔕 Sin notificaciones</span>':""}</span>
+    <span class="meta">${ae&&S.fPago!=="notif"?ACC_TAG[ae]:""}${esNuevo(a)?`<span class="tag t-nuevo" style="background:#13834f;color:#fff">Nuevo · arrancó ${fechaDM(arranqueDe(a))}</span>`:""}${tagsClub(a)}${a.activo!==false&&(S.modo==="profe"?sinCat(a):faltaDe(a).length)?`<span class="tag t-falta" style="background:var(--k-amb,#b86e00);color:#fff">${S.modo==="profe"||(faltaDe(a).length===1&&sinCat(a))?"Sin categoría":"Falta "+faltaDe(a).join(", ")}</span>`:""}${recN(a)>0?`<span class="tag rec">Recupera ${recN(a)}</span>`:""}<span>${esc(horarioTxt(a))}</span>${ex&&!aj&&c?"<span>Con clase extra</span>":""}${extrasCobro(a).length?`<span class="tag rec">+ ${extrasCobro(a).length===1?"1 clase extra":extrasCobro(a).length+" clases extra"}</span>`:""}${aj?'<span style="color:var(--sun)">Monto ajustado</span>':""}${a.activo===false?"<span>· Pausado</span>":""}${S.fPago==="app"?`<span class="tag no">${(S.usuarios||[]).some(u=>u.alumnoId===a.id)?"No entró":"Sin usuario"}</span>`:""}${S.fPago==="notif"?'<span class="tag no">🔕 Sin notificaciones</span>':""}</span>
   </button>
   <div class="row-act">${a.activo===false?"":`<button class="msg-btn" data-act="msg" data-id="${a.id}" aria-label="Mensajes para ${esc(a.nombre)}">${WA_ICON}</button><button class="amt num ${aj?"aj":""}" data-act="ajuste" data-id="${a.id}" aria-label="Cambiar monto de ${esc(a.nombre)}">${c?money(c):"Sin precio"}</button>${compDe(a)?`<button class="msg-btn" data-act="verComp" data-id="${a.id}" aria-label="Ver comprobante de ${esc(a.nombre)}" title="Comprobante" style="font-size:15px">🧾</button>`:""}<button class="pay ${p?"ok":"no"}" data-act="pago" data-id="${a.id}">${p?"Pagó":S.mes>="2026-11"&&(S.mes<mesKey(now)||(S.mes===mesKey(now)&&now.getDate()>13))?"Vencido":"Debe"}</button>`}</div></div>`;
 }
@@ -736,10 +760,10 @@ function leadRow(l){
 function ajPreview(){ const f=$("#fAj"); if(!f) return; const a=S.alumnos.find(x=>x.id===f.dataset.id); const v=Number($("#ajMonto").value)||0; const d=v-cuotaMes(a);
   $("#ajDif").innerHTML = d===0?"Igual al calculado":`${d>0?"+":"−"}${money(Math.abs(d))} ${precioEn(a)&&Number.isInteger(Math.abs(d)/precioEn(a))?`(${Math.abs(d)/precioEn(a)} clase${Math.abs(d)/precioEn(a)>1?"s":""} ${d>0?"de más":"de menos"})`:""} contra el calculado`; }
 function openAjuste(a){
-  const n=clasesCobro(a), base=cuotaMes(a), cur=montoMes(a), p=a.pagos&&a.pagos[S.mes]||{}; const ex=extraDias(a).length;
+  const n=clasesCobro(a), base=cuotaMes(a), cur=montoMes(a)-montoExtras(a), p=a.pagos&&a.pagos[S.mes]||{}; const ex=extraDias(a).length; const xs=extrasCobro(a);
   openSheet(`<form id="fAj" data-id="${a.id}" style="display:grid;gap:14px">
     <div style="display:grid;gap:4px"><span class="flabel">Cobro de ${mesLbl(S.mes)}</span><h2 class="disp">${esc(a.nombre)}</h2></div>
-    <dl class="kv" style="margin:0"><dt>Calculado</dt><dd class="num">${n} clases x ${money(precioEn(a))} = ${money(base)}</dd>${ex?`<dt></dt><dd class="small muted" style="font-weight:500">incluye ${ex===1?"una clase extra":ex+" clases extra"}</dd>`:""}</dl>
+    <dl class="kv" style="margin:0"><dt>Calculado</dt><dd class="num">${n} clases x ${money(precioEn(a))} = ${money(base)}</dd>${ex?`<dt></dt><dd class="small muted" style="font-weight:500">incluye ${ex===1?"una clase extra":ex+" clases extra"}</dd>`:""}${xs.length?`<dt>Clases extra</dt><dd class="num">${xs.map(v=>`${fechaDM(v.fecha)} ${v.hora} · ${money(precioExtra(a,v))}`).join("<br>")}<br><span class="small muted" style="font-weight:500">Se suman aparte al monto de abajo (total ${money(cur+montoExtras(a))}). Para no cobrarla, sacala desde Asistencia.</span></dd>`:""}</dl>
     <div class="field"><label for="ajMonto">Lo que te paga este mes</label><input id="ajMonto" type="number" inputmode="numeric" min="0" step="250" value="${cur}"><span class="small muted" id="ajDif"></span></div>
     ${precioEn(a)?`<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="mini" data-act="ajStep" data-d="-${precioEn(a)}">− 1 clase</button><button type="button" class="mini" data-act="ajStep" data-d="${precioEn(a)}">+ 1 clase</button><button type="button" class="mini" data-act="ajReset">Usar el calculado</button></div>`:""}
     <div class="field"><label for="ajNota">Motivo (opcional)</label><input id="ajNota" value="${esc(p.nota||"")}" placeholder="Ej: avisó que no viene el 15"></div>
@@ -1167,7 +1191,7 @@ function vAsistDia(){
     ${slots.length?`<p class="small muted num" style="margin:0;text-align:center"><b class="free">${cnt("vino")}</b> vinieron · <b class="due">${cnt("falto")}</b> faltaron · ${cnt("recuperando")} recuperaron${cnt("lluvia")?` · ${cnt("lluvia")} por lluvia`:""}</p>`:""}
   </section>
   ${slots.length?slots.map(t=>asistTurnoHTML(t,extras)).join(""):`<div class="empty" style="margin-top:16px">No hay nadie anotado en ${S.asClub==="ESPACIO"?"Espacio":"Jump"} este día.</div>`}
-  ${vacios.length?`<section class="sec"><div class="sec-head"><h3>Turnos vacíos</h3></div><p class="small muted" style="margin:0">Sin alumnos fijos ni recuperaciones. Si viene alguien a recuperar, tocá el horario.</p><div style="display:flex;gap:8px;flex-wrap:wrap">${vacios.map(t=>`<button class="mini" data-act="asRecAdd" data-hora="${t.hora}">${t.hora} · 4 libres</button>`).join("")}</div></section>`:""}
+  ${vacios.length?`<section class="sec"><div class="sec-head"><h3>Turnos vacíos</h3></div><p class="small muted" style="margin:0">Sin alumnos fijos ni recuperaciones. Si viene alguien a recuperar o a una clase extra, tocá el horario.</p><div style="display:flex;gap:8px;flex-wrap:wrap">${vacios.map(t=>`<button class="mini" data-act="asRecAdd" data-hora="${t.hora}">${t.hora} · 4 libres</button>`).join("")}</div></section>`:""}
   ${S.modo!=="profe"&&S.downloads?`<button class="mini" data-act="asCSV" style="margin-top:16px">Descargar asistencia de ${mesSolo(S.asFecha.slice(0,7))} (CSV)</button>`:""}
   <p class="small muted" style="margin:18px 0 90px">Tocá el <b style="color:var(--ink)">nombre</b> si vino (se pone verde) o la <b style="color:var(--ink)">✗</b> si faltó (se pone rojo). <b style="color:var(--ink)">Vinieron todos</b> marca presentes a los que quedan. Cuando el turno queda todo marcado se cierra solo. <b style="color:var(--ink)">Faltó</b> sin avisar: pierde la clase (si querés dársela igual, sumásela desde su ficha). Los que avisaron por la app aparecen abajo y no hace falta marcarlos.</p>`;
 }
@@ -1194,8 +1218,13 @@ function asistTurnoHTML(t){ const f=S.asFecha, h=t.hora; const E=asistEstado(t);
   const nv=a=>primeraClase(a)===f?' <span class="as2-nv">1ª clase</span>':esNuevo(a)?' <span class="as2-nv">Nuevo</span>':"";
   const filaFija=a=>{ const e=mk(a); const av=tagAviso(a.id,f,h).replace(/<[^>]+>/g,"").trim(); return fila(a,esc(a.nombre)+nv(a),e,"vino","falto","marca","marca",e==="recupera"?" · recupera":av?` · ${esc(av)}`:""); };
   const filaRec=(a,app)=>{ const e=mk(a); const rp=(S.reemp||{})[`${a.id}|${f}|${h}`]; const nom=rp?`${esc(rp.quien)} <span style="font-weight:500">(por ${esc(a.nombre)})</span>`:esc(a.nombre);
-    if(!app) return `<div class="as2-row st-ok as2-r"><button type="button" class="as2-main" data-act="asRecQuitar" data-id="${a.id}" data-hora="${h}"><span class="as2-dot">✓</span><span class="as2-txt"><b>${nom}</b><small>↺ Vino a recuperar · lo sumaste vos (tocá para sacarlo)</small></span></button></div>`;
-    return fila(a,nom,e,"recuperando","falto",e==="recuperando"?"asRecQuitar":"asRecApp","asRecNo"," · ↺ viene a recuperar").replace('class="as2-row','class="as2-row as2-r'); };
+    if(!app) return `<div class="as2-row st-ok as2-r"><button type="button" class="as2-main" data-act="asRecQuitar" data-id="${a.id}" data-hora="${h}"><span class="as2-dot">✓</span><span class="as2-txt"><b>${nom}</b><small>↺ Vino a recuperar · lo sumaste vos (tocá para sacarlo)</small></span></button></div>`+extraBtn(a);
+    const xv=S.avisos.find(v=>v.tipo==="recupera"&&v.extra===true&&v.alumnoId===a.id&&v.fecha===f&&v.hora===h);
+    if(xv) return fila(a,nom,e,"recuperando","falto",e==="recuperando"?"asRecQuitar":"asRecApp","asRecNo"," · ＋ clase extra (se cobra aparte)").replace('class="as2-row','class="as2-row as2-r').replace("✓ Vino a recuperar","✓ Vino · clase extra").replace("✗ Faltó · pierde la clase","✗ Faltó · se cobra igual")
+      +(e?"":`<div class="as2-sub"><button type="button" class="as2-link" data-act="asExtraQuitar" data-id="${a.id}" data-hora="${h}">Sacar la clase extra (no se cobra)</button></div>`);
+    return fila(a,nom,e,"recuperando","falto",e==="recuperando"?"asRecQuitar":"asRecApp","asRecNo"," · ↺ viene a recuperar").replace('class="as2-row','class="as2-row as2-r')+extraBtn(a); };
+  // No tenía nada para recuperar: pasarla a clase extra (se le devuelve la clase que se le descontó y se cobra aparte).
+  const extraBtn=a=>`<div class="as2-sub"><button type="button" class="as2-link" data-act="asAExtra" data-id="${a.id}" data-hora="${h}">¿No tenía para recuperar? Pasar a clase extra</button></div>`;
   const filaPrueba=x=>`<div class="as2-row st-p"><span class="as2-main"><span class="as2-dot">★</span><span class="as2-txt"><b>${esc(x.nombre||"Sin nombre")}</b><small>${x.tipo==="invitado"?"Invitado":"Clase de prueba"}</small></span></span></div>`;
   const filaAviso=a=>{ const v=avisoApp(a.id,f,h,"ausencia"); const ab=(S.asAbrir||new Set()).has(`${a.id}|${h}`);
     if(ab) return fila(a,esc(a.nombre),mk(a),"vino","falto","marca","marca"," · había avisado");
@@ -1217,7 +1246,7 @@ function asistTurnoHTML(t){ const f=S.asFecha, h=t.hora; const E=asistEstado(t);
   return `<section class="as2">${head}<p class="as2-res num">${res}</p>
     ${E.pend&&!todasLluvia?`<button type="button" class="as2-todos" data-act="asTodos" data-hora="${h}" data-club="${t.club}">✓ Vinieron todos (${E.pend})</button>`:""}
     <div class="as2-list">${E.marcar.map(filaFija).join("")}${E.recs.map(a=>filaRec(a,true)).join("")}${E.manual.map(a=>filaRec(a,false)).join("")}${E.prueba.map(filaPrueba).join("")}${E.avisaron.map(filaAviso).join("")}${!t.al.length&&!nrec&&!E.prueba.length?'<div class="empty">Sin alumnos en este turno.</div>':""}</div>
-    <div class="as2-acts"><button type="button" class="as2-mini" data-act="asLluvia" data-hora="${h}">${todasLluvia?"Quitar lluvia":"🌧 Lluvia"}</button><button type="button" class="as2-mini" data-act="asRecAdd" data-hora="${h}">+ Viene a recuperar</button>${abierto?`<button type="button" class="as2-mini" data-act="asOpen" data-k="${okKey}">Cerrar</button>`:""}</div></section>`; }
+    <div class="as2-acts"><button type="button" class="as2-mini" data-act="asLluvia" data-hora="${h}">${todasLluvia?"Quitar lluvia":"🌧 Lluvia"}</button><button type="button" class="as2-mini" data-act="asRecAdd" data-hora="${h}">+ Recupera / clase extra</button>${abierto?`<button type="button" class="as2-mini" data-act="asOpen" data-k="${okKey}">Cerrar</button>`:""}</div></section>`; }
 
 /* ---------- Suspender clases: por lluvia, o porque ese día no hay clases (uno o varios días) ----------
    Cada alumno de los turnos elegidos suma una clase para recuperar (2 semanas desde esa clase), le llega una notificación,
@@ -1303,12 +1332,47 @@ async function lluviaTurno(club,fecha,hora,auto=false){
   if(auto) return [...t.al.filter(a=>{ const v=avisoApp(a.id,fecha,hora,"ausencia"); return !(v&&v.conRecupero&&!vuelveApp(a.id,fecha,hora)); }),...recs].map(a=>a.id);
   render(); toast(quitar?`Se quitó la lluvia de las ${hora}`:`${hora} suspendida por lluvia · ${cambios.length} con clase para recuperar`);
 }
+/* ---------- Clase extra cargada por el profe (desde Asistencia) ---------- */
+const clubTxtS=c=>c==="ESPACIO"?"Espacio":"Jump";
+async function crearExtraStaff(a,club,fecha,hora){
+  const hh=hhmmDe(hora), avId=`${a.id}_${fecha}_${hh}_recupera`, cid=`${club}_${fecha}_${hh}`, d=isoDate(fecha);
+  const t=turnos(club).find(x=>x.dia===d.getDay()&&x.hora===hora)||{}; const FV=firebase.firestore.FieldValue;
+  return safe(()=>S.db.runTransaction(async tx=>{
+    const vRef=S.db.doc("avisos/"+avId), cRef=S.db.doc("cupos/"+cid); const [vS,cS]=[await tx.get(vRef),await tx.get(cRef)];
+    if(vS.exists) throw new Error("Ya está anotado en ese horario");
+    const c=cS.exists?cS.data():{};
+    tx.set(vRef,{alumnoId:a.id,nombre:a.nombre,club,fecha,hora,hhmm:hh,dia:d.getDay(),nivel:t.nivel||"",tipo:"recupera",extra:true,precio:precioEn(a,fecha.slice(0,7))||0,conRecupero:false,
+      inicio:firebase.firestore.Timestamp.fromDate(new Date(`${fecha}T${hora}:00`)),creado:FV.serverTimestamp(),visto:true,contado:true,porStaff:nomProfe()});
+    tx.set(cRef,{club,fecha,hora,dia:d.getDay(),aus:c.aus||0,rec:(c.rec||0)+1,ultimo:avId,...(c.nivel?{nivel:c.nivel}:{})});
+  }));
+}
+async function quitarExtraStaff(a,club,fecha,hora){
+  const hh=hhmmDe(hora), avId=`${a.id}_${fecha}_${hh}_recupera`, cid=`${club}_${fecha}_${hh}`;
+  return safe(()=>S.db.runTransaction(async tx=>{
+    const vRef=S.db.doc("avisos/"+avId), cRef=S.db.doc("cupos/"+cid); const [vS,cS]=[await tx.get(vRef),await tx.get(cRef)];
+    if(!vS.exists) return; tx.delete(vRef); if(cS.exists) tx.update(cRef,{rec:Math.max(0,(cS.data().rec||0)-1)});
+  }));
+}
+// Estaba cargada como recuperación pero no tenía nada para recuperar: pasa a clase extra y se le devuelve la clase descontada.
+async function pasarAExtra(a,hora){
+  const v=avisoApp(a.id,S.asFecha,hora,"recupera"); let ok;
+  if(v){ const due=v.usaDe?S.alumnos.find(x=>x.id===v.usaDe)||a:a;
+    ok=await safe(()=>S.db.doc("avisos/"+v.id).update({extra:true,precio:precioEn(a,S.asFecha.slice(0,7))||0}));
+    if(ok){ v.extra=true; await setRec(due,1,S.asFecha); } }
+  else { ok=await crearExtraStaff(a,S.asClub,S.asFecha,hora); if(ok) await setRec(a,1,S.asFecha); }
+  return ok;
+}
 function openAsRecAdd(hora){
   const dow=isoDate(S.asFecha).getDay(); const t=turnos(S.asClub).find(x=>x.dia===dow&&x.hora===hora);
   const nv=t&&t.nivel||""; const suya=a=>nivelCoincide(nv,catsDe(a));
   const list=S.alumnos.filter(a=>a.activo!==false&&recN(a)>0&&enClub(a,S.asClub)).sort((x,y)=>(suya(y)-suya(x))||x.nombre.localeCompare(y.nombre));
-  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">Viene a recuperar</h2><span class="small muted">${DIAS_LARGO[dow]} ${hora} · ${esc(nivelTxt(t?.nivel))}. Al marcarlo se le descuenta una clase pendiente.</span></div>
+  const yaEsta=a=>(t&&t.al||[]).includes(a)||S.avisos.some(v=>v.alumnoId===a.id&&v.tipo==="recupera"&&v.fecha===S.asFecha&&v.hora===hora)||S.asMarcas[`${a.id}|${hora}`];
+  const listX=S.alumnos.filter(a=>a.activo!==false&&enClub(a,S.asClub)&&!yaEsta(a)).sort((x,y)=>(suya(y)-suya(x))||x.nombre.localeCompare(y.nombre));
+  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">↺ Viene a recuperar</h2><span class="small muted">${DIAS_LARGO[dow]} ${hora} · ${esc(nivelTxt(t?.nivel))}. Al marcarlo se le descuenta una clase pendiente.</span></div>
     ${list.length?`<div class="list">${list.map(a=>`<button class="row" style="background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;width:100%" data-act="asRecSel" data-id="${a.id}" data-hora="${hora}"><span class="main"><span class="name">${esc(a.nombre)}</span><span class="meta">${a.categoria?`<span>${esc(a.categoria)}</span>`:""}<span class="tag rec">Debe ${recN(a)}</span>${suya(a)?'<span class="free">Su categoría</span>':""}</span></span><span class="mini">Elegir</span></button>`).join("")}</div>`:`<div class="empty">Nadie de ${S.asClub==="ESPACIO"?"Espacio":"Jump"} tiene clases pendientes.</div>`}
+    <div style="display:grid;gap:4px;margin-top:10px"><h2 class="disp">＋ Clase extra</h2><span class="small muted">Viene fuera de su día y <b>no tiene nada para recuperar</b>. No se le descuenta nada: <b>se le cobra una clase más</b> en la cuota del mes que viene y le aparece en la app.</span></div>
+    <input id="exBus" placeholder="Buscar alumno…" autocomplete="off" oninput="const q=this.value.toLowerCase();document.querySelectorAll('#exList [data-n]').forEach(r=>r.hidden=!r.dataset.n.includes(q))">
+    <div class="list" id="exList">${listX.map(a=>`<button class="row" data-n="${esc(a.nombre.toLowerCase())}" style="background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;width:100%" data-act="asExtraSel" data-id="${a.id}" data-hora="${hora}"><span class="main"><span class="name">${esc(a.nombre)}</span><span class="meta">${a.categoria?`<span>${esc(a.categoria)}</span>`:""}${suya(a)?'<span class="free">Su categoría</span>':""}${precioEn(a)?`<span>${money(precioEn(a))}</span>`:""}</span></span><span class="mini">Extra</span></button>`).join("")||'<div class="empty">No hay alumnos.</div>'}</div>
     <div class="btns"><span></span><button class="btn sec2" data-act="close">Cerrar</button></div>`);
 }
 function vCaptar(){
@@ -1970,6 +2034,9 @@ document.addEventListener("click",async e=>{
     case "llMot": LL.motivo=b.dataset.v; pintarLluvia(); break;
     case "llOk": await confirmarLluvia(b); break;
     case "asRecSel": if(A){ S.asMarcas[`${A.id}|${b.dataset.hora}`]="recuperando"; closeSheet(); if(await guardarAsist()){ await setRec(A,-1); toast(`${A.nombre} recupera hoy`); avisarDueno(`${nomProfe()} sumó a ${A.nombre} a recuperar`,`${diaTxt(S.asFecha)} ${b.dataset.hora} · ${S.asClub==="ESPACIO"?"Espacio":"Jump"} · se le descontó la clase`); } } break;
+    case "asExtraSel": if(A){ const h=b.dataset.hora; closeSheet(); if(await crearExtraStaff(A,S.asClub,S.asFecha,h)){ toast(`${A.nombre}: clase extra cargada · se cobra en la cuota de ${mesSolo(mesCobroExtra(S.asFecha))}`); avisarDueno(`${nomProfe()} cargó una clase extra: ${A.nombre}`,`${diaTxt(S.asFecha)} ${h} · ${clubTxtS(S.asClub)} · se cobra aparte`); render(); } } break;
+    case "asExtraQuitar": if(A){ const h=b.dataset.hora; if(!confirm(`¿Sacás la clase extra de ${A.nombre}? No se le cobra.`)) break; if(await quitarExtraStaff(A,S.asClub,S.asFecha,h)){ toast("Clase extra sacada"); avisarDueno(`${nomProfe()} sacó la clase extra de ${A.nombre}`,`${diaTxt(S.asFecha)} ${h} · ${clubTxtS(S.asClub)}`); render(); } } break;
+    case "asAExtra": if(A){ const h=b.dataset.hora; if(!confirm(`¿${A.nombre} no tenía nada para recuperar?\n\nPasa a CLASE EXTRA: se le devuelve la clase que se le descontó y se le cobra una clase más en la cuota de ${mesSolo(mesCobroExtra(S.asFecha))}.`)) break; if(await pasarAExtra(A,h)){ toast(`${A.nombre}: ahora es clase extra`); avisarDueno(`${nomProfe()} pasó a ${A.nombre} a clase extra`,`${diaTxt(S.asFecha)} ${h} · ${clubTxtS(S.asClub)} · se cobra aparte`); render(); } } break;
     case "asRecQuitar": if(A){ delete S.asMarcas[`${A.id}|${b.dataset.hora}`]; render(); if(await guardarAsist()&&!avisoApp(A.id,S.asFecha,b.dataset.hora,"recupera")) await setRec(A,1,S.asFecha); } break;
     case "recMenos": if(A){ const prev=recPrev(A); if(await setRec(A,-1)) toast(`${A.nombre}: recuperó una clase`,()=>recVolver(A,prev)); } break;
     case "recTurno": closeSheet(); await lluviaTurno(b.dataset.club,b.dataset.f||hoyISO,b.dataset.hora); break;

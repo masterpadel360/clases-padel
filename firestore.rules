@@ -37,7 +37,9 @@ service cloud.firestore {
         && !exists(doc('avisos', d.ultimoAviso))
         // Cuenta familiar: una recuperación puede usar la clase de otro alumno de la misma cuenta ("usaDe").
         && ((av.tipo == 'ausencia' && av.alumnoId == id && av.conRecupero == true && d.recuperar == o.get('recuperar', 0) + 1)
-          || (av.tipo == 'recupera' && av.get('usaDe', av.alumnoId) == id && o.get('recuperar', 0) >= 1 && d.recuperar == o.get('recuperar', 0) - 1));
+          || (av.tipo == 'recupera' && av.get('usaDe', av.alumnoId) == id && o.get('recuperar', 0) >= 1 && d.recuperar == o.get('recuperar', 0) - 1)
+          // Clase extra: ocupa un lugar pero no descuenta clases para recuperar (se cobra aparte).
+          || (av.tipo == 'recupera' && av.get('extra', false) == true && av.alumnoId == id && !('usaDe' in av) && d.get('recuperar', 0) == o.get('recuperar', 0)));
     }
     match /alumnos/{id} {
       allow read: if esStaff() || esMio(id);

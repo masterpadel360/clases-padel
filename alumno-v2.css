@@ -1302,3 +1302,12 @@ html.v2.v2-staff #overlay .sheet:not(.fa2-sheet) .sec-head::after{display:none}
 .pago-e-sub>div{display:grid;gap:3px;min-width:0}
 .pago-e-sub b{font-size:clamp(18px,5.6vw,22px);font-weight:600;white-space:nowrap}
 .pago-e-sub span{font-size:12px;color:var(--muted);font-weight:600}
+
+/* Clase extra */
+.v2-sumar-b.ex{background:linear-gradient(135deg,#2d3a24,#1c2619);color:#f3f0e4;box-shadow:0 14px 28px -16px rgba(20,30,10,.8)}
+.v2-sumar-b.ex .v2-sumar-i{background:#cfe04a;color:#1c2619;font-size:26px}
+.v2-fila.ex{flex-wrap:wrap;overflow:visible;margin-inline:0;padding-inline:0}
+.v2-extra-det{display:grid;gap:4px;margin-top:12px;padding:14px 16px;border-radius:14px;background:var(--s-card,#f4f1e6);font-size:14px;line-height:1.35}
+.v2-extra-det small{opacity:.75}
+#staffApp .as2-sub{margin:-4px 0 4px 44px}
+#staffApp .as2-sub .as2-link{font-size:13px;min-height:32px}
