@@ -65,16 +65,19 @@
   }
 
   function tusClases(a, cl, marcas, proxKey) {
+    // Paquete: se cuenta desde que arrancó el paquete (no por mes), sobre las clases del paquete.
+    const pq = esPaquete(a); if (pq) cl = cl.filter(c => c.fecha >= (a.paquete.desde || ""));
     if (!cl.length) return "";
     const mk = cl[0].fecha.slice(0, 7);
     const est = cl.map(c => estadoClase(c, marcas, proxKey));
     const fui = est.filter(e => e === "fui").length, fal = est.filter(e => e === "falta").length, q = est.filter(e => e === "prox" || e === "luego").length;
     if (selClase === null || selClase >= cl.length) { const i = est.indexOf("prox"); selClase = i >= 0 ? i : 0; }
     const TG = { fui: "Fuiste", falta: "Falta", susp: "Suspendida", prox: "Próxima", luego: "", pasada: "" };
-    return `<section class="v2-sec"><div class="v2-head"><h2>Tus clases</h2><span class="k">${MESN[Number(mk.slice(5, 7)) - 1]}</span></div>
+    const tot = pq ? paqClases(a) : cl.length, usadas = pq ? Number(a.paquete.usadas) || fui : fui;
+    return `<section class="v2-sec"><div class="v2-head"><h2>Tus clases</h2><span class="k">${pq ? `Paquete desde el ${fechaDM(a.paquete.desde)}` : MESN[Number(mk.slice(5, 7)) - 1]}</span></div>
       <div class="v2-caja v2-clases">
-        <div class="v2-prog-top"><span class="v2-prog-n">${fui}</span><span class="k">de ${cl.length} clases</span></div>
-        <div class="v2-prog" style="--n:${cl.length}"><div class="v2-prog-fill" style="width:${cl.length ? fui / cl.length * 100 : 0}%"></div></div>
+        <div class="v2-prog-top"><span class="v2-prog-n">${usadas}</span><span class="k">de ${tot} clases${pq ? " del paquete" : ""}</span></div>
+        <div class="v2-prog" style="--n:${tot}"><div class="v2-prog-fill" style="width:${tot ? Math.min(1, usadas / tot) * 100 : 0}%"></div></div>
         <div class="v2-prog-pie"><span>${fal ? `<i></i>${fal} ${fal === 1 ? "falta" : "faltas"} este mes` : "¡Vas al día!"}</span><button type="button" class="v2-ver" data-pa="v2ver" aria-expanded="${detalleAbierto}">${detalleAbierto ? "Ocultar" : "Ver detalle"} <span>›</span></button></div>
         <div class="v2-despl ${detalleAbierto ? "abierto" : ""}"><div class="v2-despl-in">
           <div class="v2-cuenta"><b class="fui">${fui}</b><span class="k">fuiste</span><i></i><b class="falta">${fal}</b><span class="k">${fal === 1 ? "falta" : "faltas"}</span><i></i><b>${q}</b><span class="k">quedan</span></div>
@@ -103,13 +106,13 @@
   function cuotaPaq(a) {
     const r = paqRestan(a), n = paqClases(a), pend = paqPendiente(), rech = paqRechazado(a);
     const C = 226.2; const frac = Math.max(0, Math.min(1, r / n));
-    const sub = pend ? "Mandaste el comprobante del próximo paquete. Gabriel lo confirma." : rech ? "Gabriel no pudo confirmar el comprobante. Volvé a mandarlo." : r > 2 ? "Cada clase que venís se descuenta. Si faltás, no se descuenta." : r > 0 ? `Ya podés pagar el próximo paquete de ${n} clases.` : `Pagá el próximo paquete de ${n} clases para seguir.`;
+    const sub = pend ? "Mandaste el comprobante del paquete. Gabriel lo confirma." : rech ? "Gabriel no pudo confirmar el comprobante. Volvé a mandarlo." : r > 2 ? "Cada clase que venís se descuenta. Si faltás, no se descuenta." : r > 0 ? `Ya podés pagar el próximo paquete de ${n} clases.` : r < 0 ? `Ya ${r === -1 ? "usaste 1 clase" : `usaste ${-r} clases`} de este paquete. Cuando lo pagás, te ${n + r === 1 ? "queda 1" : `quedan ${n + r}`}.` : `Pagá el próximo paquete de ${n} clases para seguir.`;
     return `<section class="v2-pago ${r > 2 || pend ? "listo" : ""}">
       <svg class="v2-cancha" viewBox="0 0 200 120" aria-hidden="true"><g><rect x="4" y="4" width="192" height="112"/><line x1="100" y1="0" x2="100" y2="120" stroke-width="4"/><line x1="36" y1="4" x2="36" y2="116"/><line x1="164" y1="4" x2="164" y2="116"/><line x1="36" y1="60" x2="164" y2="60"/></g></svg>
       <span class="v2-vel" aria-hidden="true"></span>
-      <div class="v2-pago-g"><div><span class="k">Tu paquete de ${n} clases</span><div class="v2-monto">${r > 0 ? `Te ${r === 1 ? "queda" : "quedan"} ${r}` : "Se terminó"}</div><p>${r > 0 ? `${r === 1 ? "clase" : "clases"} de tu paquete. ` : ""}${sub}</p></div>
+      <div class="v2-pago-g"><div><span class="k">Tu paquete de ${n} clases</span><div class="v2-monto">${r > 0 ? `Te ${r === 1 ? "queda" : "quedan"} ${r}` : r < 0 ? "Pagá tu paquete" : "Se terminó"}</div><p>${r > 0 ? `${r === 1 ? "clase" : "clases"} de tu paquete. ` : ""}${sub}</p></div>
         <div class="v2-anillo"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="36"/><circle class="arco" cx="42" cy="42" r="36" stroke-dasharray="${C}" stroke-dashoffset="${(C * (1 - frac)).toFixed(1)}"/></svg><span><b>${Math.max(0, r)}</b><small>de ${n}</small></span></div></div>
-      ${!pend && (r <= 2 || rech) ? `<button class="v2-pagar" data-pa="pagarPaq">Pagar próximo paquete</button>` : ""}
+      ${!pend && (r <= 2 || rech) ? `<button class="v2-pagar" data-pa="pagarPaq">${r < 0 ? "Pagar paquete" : "Pagar próximo paquete"}</button>` : ""}
     </section>`;
   }
   function cuota(a) {
@@ -206,11 +209,11 @@
         out.push(`<div class="v2-recordar suave"><span class="ico" style="font-size:20px">${ll ? "🌧" : "📢"}</span><span class="tx"><b>${ll ? "Se suspendió tu clase" : "No hay clase"} ${f === hoyISO ? "de hoy" : `el ${DC[d.getDay()].toLowerCase()} ${d.getDate()}`} ${h}</b><small>${ll ? "Por lluvia. " : ""}${esPaquete(a) ? "No se descuenta de tu paquete." : "Te queda para recuperar en otro horario."}</small></span></div>`); }); }
     // Paquete: cuando le quedan 2 o menos, aviso arriba para pagar el próximo.
     if (esPaquete(a) && paqRestan(a) <= 2 && !paqPendiente()) { const r = paqRestan(a);
-      out.push(`<button class="v2-recordar${r > 0 ? " suave" : ""}" data-pa="pagarPaq">${icoP}<span class="tx"><b>${r > 0 ? `Te ${r === 1 ? "queda 1 clase" : `quedan ${r} clases`} de tu paquete` : "Se terminó tu paquete"}</b><small>Pagá el próximo paquete de ${paqClases(a)} clases desde la app</small></span><span class="v2-cta">Pagar</span></button>`); }
+      out.push(`<button class="v2-recordar${r > 0 ? " suave" : ""}" data-pa="pagarPaq">${icoP}<span class="tx"><b>${r > 0 ? `Te ${r === 1 ? "queda 1 clase" : `quedan ${r} clases`} de tu paquete` : r < 0 ? "Falta pagar tu paquete" : "Se terminó tu paquete"}</b><small>Pagá el próximo paquete de ${paqClases(a)} clases desde la app</small></span><span class="v2-cta">Pagar</span></button>`); }
     { const px = aumentoProx(a); if (px && (tab === "inicio" || tab === "pagos")) out.push(`<div class="v2-recordar suave v2-aum">${icoP}<span class="tx"><b>Desde ${MESN[Number(px.desde.slice(5, 7)) - 1]} la clase pasa a ${money(px.precio).replace(/\$\s+/, "$")}</b><small>Hasta entonces seguís pagando ${money(px.antes).replace(/\$\s+/, "$")} por clase.</small></span></div>`); }
     if (rec) out.push(`<button class="v2-recordar" data-pa="${tab === "inicio" ? "irRec" : "v2irRec"}">${ico}<span class="tx"><b>${rec} ${rec === 1 ? "clase" : "clases"} para recuperar</b><small>Recuperala antes del ${fechaDM(bk[0].vence)} o se pierde</small></span><span class="v2-cta">Recuperar</span></button>`);
     // La regla, siempre a la vista en todas las pantallas.
-    const regla = esPaquete(a) ? `<div class="v2-regla" role="note"><span class="v2-regla-i" aria-hidden="true">!</span><span><b>${paqRestan(a) > 0 ? `Te ${paqRestan(a) === 1 ? "queda 1 clase" : `quedan ${paqRestan(a)} clases`} de tu paquete.` : "Se terminó tu paquete."}</b> Cada clase que venís se descuenta; si faltás, no se descuenta y seguís en tus días de siempre.</span></div>`
+    const regla = esPaquete(a) ? `<div class="v2-regla" role="note"><span class="v2-regla-i" aria-hidden="true">!</span><span><b>${paqRestan(a) > 0 ? `Te ${paqRestan(a) === 1 ? "queda 1 clase" : `quedan ${paqRestan(a)} clases`} de tu paquete.` : paqRestan(a) < 0 ? "Falta pagar tu paquete." : "Se terminó tu paquete."}</b> Cada clase que venís se descuenta; si faltás, no se descuenta y seguís en tus días de siempre.</span></div>`
       : `<div class="v2-regla" role="note"><span class="v2-regla-i" aria-hidden="true">!</span><span><b>Avisá con 24 h o más</b> y la clase te queda para recuperar: tenés <b>2 semanas</b> para recuperarla. <b class="rojo">Con menos de 24 h, la clase se pierde.</b></span></div>`;
     return regla + (out.length ? `<div class="v2-avisos">${out.join("")}</div>` : "");
   }
