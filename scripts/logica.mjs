@@ -19,7 +19,10 @@ export function venceDe(f) { if (f < REC_INI.corte) return REC_INI.vence; return
 // a.recuperar = cuántas tiene (lo que manda). a.recVence = {"AAAA-MM-DD": cantidad}.
 // pend = fechas de faltas avisadas por la app que todavía no están en recVence (ya sumadas en "recuperar").
 // Devuelve { recVence, recuperar } solo con las vigentes (las vencidas se pierden).
+// Alumnos con paquete de clases (a.paquete.clases > 0): no recuperan; si faltan, no se les descuenta del paquete.
+export const esPaquete = a => !!(a && a.paquete && Number(a.paquete.clases) > 0);
 export function normalizar(a, hoy, pend = []) {
+  if (esPaquete(a)) return { recVence: {}, recuperar: 0 };
   const tot = Math.max(0, Number(a.recuperar) || 0); const m = {};
   Object.entries(a.recVence || {}).forEach(([k, n]) => { n = Number(n) || 0; if (n > 0) { k = recIni(habil(k)); m[k] = (m[k] || 0) + n; } });
   // pend: fechas de faltas (vencen a las 2 semanas) o {vence} de recuperaciones canceladas a tiempo (conservan su vencimiento).

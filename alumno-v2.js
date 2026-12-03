@@ -61,7 +61,7 @@
         ${prox.vuelve || (P.reemp || {})[prox.fecha + "|" + prox.hora] ? `<div class="v2-donde" style="opacity:.8">${prox.vuelve ? "Confirmaste que venís" : "Va otra persona en tu lugar"}</div>` : `<div class="v2-slide" data-f="${prox.fecha}" data-h="${prox.hora}" data-t="${prox.tipo}"><div class="v2-relleno"></div><div class="v2-slide-tx">Deslizá si no podés ir</div>
           <div class="v2-perilla" role="button" tabindex="0" aria-label="Avisar que no voy">${flecha}</div></div>`}
       </div></section>
-      <p class="v2-nota">Si no podés venir, avisá con 24 h o más: te queda para recuperar en las 2 semanas siguientes. Con menos de 24 h se pierde.</p>`;
+      <p class="v2-nota">${esPaquete(P.a) ? "Si no podés venir, avisá en la app: esa clase no se descuenta de tu paquete y seguís en tus días de siempre." : "Si no podés venir, avisá con 24 h o más: te queda para recuperar en las 2 semanas siguientes. Con menos de 24 h se pierde."}</p>`;
   }
 
   function tusClases(a, cl, marcas, proxKey) {
@@ -87,7 +87,8 @@
     if (!c) return "";
     const d = isoDate(c.fecha); const rp = P.reemp[`${c.fecha}|${c.hora}`];
     const tit = `${DC[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} · ${c.hora}${c.extra ? " · clase extra" : c.tipo === "recupera" ? " · recuperación" : ""}`;
-    let tx = e === "fui" ? '<b class="fui">Fuiste</b> a esta clase.' : e === "falta" ? (c.aus && c.aus.conRecupero ? '<b class="falta">Faltaste.</b> Te quedó para recuperar.' : '<b class="falta">Faltaste.</b>') : e === "prox" ? "<b>Tu próxima clase.</b> Te esperamos." : e === "susp" ? "<b>Clase suspendida.</b> Te queda para recuperar en otro horario." : e === "pasada" ? "Todavía no se cargó la asistencia." : `Clase en ${lugarTxt(c.club)}.`;
+    const pq = esPaquete(P.a);
+    let tx = e === "fui" ? `<b class="fui">Fuiste</b> a esta clase.${pq ? " Se descontó de tu paquete." : ""}` : e === "falta" ? (pq ? '<b class="falta">Faltaste.</b> No se descuenta de tu paquete.' : c.aus && c.aus.conRecupero ? '<b class="falta">Faltaste.</b> Te quedó para recuperar.' : '<b class="falta">Faltaste.</b>') : e === "prox" ? "<b>Tu próxima clase.</b> Te esperamos." : e === "susp" ? (pq ? "<b>Clase suspendida.</b> No se descuenta de tu paquete." : "<b>Clase suspendida.</b> Te queda para recuperar en otro horario.") : e === "pasada" ? "Todavía no se cargó la asistencia." : `Clase en ${lugarTxt(c.club)}.`;
     if (rp) tx += ` Va <b>${esc(rp.quien)}</b> en tu lugar.`;
     if (c.vuelve) tx += " Confirmaste que venís.";
     const futura = inicioDe(c.fecha, c.hora).getTime() > Date.now();
@@ -96,7 +97,23 @@
     return `<span class="dl">${tit}</span><span>${tx}</span>${acc ? `<span class="v2-acc">${acc}</span>` : ""}`;
   }
 
+  // Paquete de clases: en vez de la cuota del mes, cuántas le quedan y el botón para pagar el próximo.
+  function paqPendiente() { return Object.entries(P.compsPaq || {}).map(([id, c]) => ({ id, ...c })).filter(c => c.estado === "enviado" && !c.aplicado)[0] || null; }
+  function paqRechazado(a) { const ids = new Set(paqCompras(a).map(c => c.id)); return Object.entries(P.compsPaq || {}).map(([id, c]) => ({ id, ...c })).find(c => c.estado === "rechazado" && !ids.has(c.id)) || null; }
+  function cuotaPaq(a) {
+    const r = paqRestan(a), n = paqClases(a), pend = paqPendiente(), rech = paqRechazado(a);
+    const C = 226.2; const frac = Math.max(0, Math.min(1, r / n));
+    const sub = pend ? "Mandaste el comprobante del próximo paquete. Gabriel lo confirma." : rech ? "Gabriel no pudo confirmar el comprobante. Volvé a mandarlo." : r > 2 ? "Cada clase que venís se descuenta. Si faltás, no se descuenta." : r > 0 ? `Ya podés pagar el próximo paquete de ${n} clases.` : `Pagá el próximo paquete de ${n} clases para seguir.`;
+    return `<section class="v2-pago ${r > 2 || pend ? "listo" : ""}">
+      <svg class="v2-cancha" viewBox="0 0 200 120" aria-hidden="true"><g><rect x="4" y="4" width="192" height="112"/><line x1="100" y1="0" x2="100" y2="120" stroke-width="4"/><line x1="36" y1="4" x2="36" y2="116"/><line x1="164" y1="4" x2="164" y2="116"/><line x1="36" y1="60" x2="164" y2="60"/></g></svg>
+      <span class="v2-vel" aria-hidden="true"></span>
+      <div class="v2-pago-g"><div><span class="k">Tu paquete de ${n} clases</span><div class="v2-monto">${r > 0 ? `Te ${r === 1 ? "queda" : "quedan"} ${r}` : "Se terminó"}</div><p>${r > 0 ? `${r === 1 ? "clase" : "clases"} de tu paquete. ` : ""}${sub}</p></div>
+        <div class="v2-anillo"><svg viewBox="0 0 84 84"><circle cx="42" cy="42" r="36"/><circle class="arco" cx="42" cy="42" r="36" stroke-dasharray="${C}" stroke-dashoffset="${(C * (1 - frac)).toFixed(1)}"/></svg><span><b>${Math.max(0, r)}</b><small>de ${n}</small></span></div></div>
+      ${!pend && (r <= 2 || rech) ? `<button class="v2-pagar" data-pa="pagarPaq">Pagar próximo paquete</button>` : ""}
+    </section>`;
+  }
   function cuota(a) {
+    if (esPaquete(a)) return cuotaPaq(a);
     const mes = a.pruebaPagos && mesKey(now) < PAGO_DESDE ? PAGO_DESDE : mesKey(now); const est = estPago(a, mes); /* pruebaPagos: Gabriel deja probar el pago de noviembre antes */ const monto = montoMes(a, mes); const n = clasesMes(a, mes);
     const pm = (a.pagos || {})[mes] || {}; const xs = extrasTxt(a, mes); const det = (ajusteDe(a, mes) !== null ? esc(pm.nota || "Monto acordado") : `${n} clases`) + (xs ? ` + ${xs}` : "");
     const deuda = mesesPago().filter(m => m !== mes && conPlazo(m) && estPago(a, m) !== "pagado");
@@ -142,7 +159,7 @@
       ${claveAviso()}
       ${tusClases(a, cl, marcas, proxKey)}
       ${cuota(a)}
-      ${recuperar(a, wa)}
+      ${esPaquete(a) ? "" : recuperar(a, wa)}
       <div class="v2-extra"><button class="v2-mini" data-pa="ptab" data-t="ausencias">Programar una ausencia</button><button class="v2-mini" data-pa="calendario">Recordatorios en mi calendario</button>${wa ? `<a class="v2-mini wa" href="${wa}" target="_blank" rel="noopener">Escribirle a Gabriel</a>` : ""}</div>
     </div>`;
   };
@@ -186,11 +203,15 @@
     { const mk = marcasAl(a); const ks = new Set(Object.keys(mk).filter(k => mk[k] === "lluvia" && k.slice(0, 10) >= hoyISO));
       misClases(21).filter(c => c.susp).forEach(c => ks.add(`${c.fecha}|${c.hora}`));
       [...ks].sort().forEach(k => { const [f, h] = k.split("|"); const d = isoDate(f); const mot = Object.entries(P.susp || {}).find(([x]) => (x.endsWith(`|${f}|${h}`) || x.endsWith(`|${f}|*`))); const ll = !mot || mot[1] === "lluvia";
-        out.push(`<div class="v2-recordar suave"><span class="ico" style="font-size:20px">${ll ? "🌧" : "📢"}</span><span class="tx"><b>${ll ? "Se suspendió tu clase" : "No hay clase"} ${f === hoyISO ? "de hoy" : `el ${DC[d.getDay()].toLowerCase()} ${d.getDate()}`} ${h}</b><small>${ll ? "Por lluvia. " : ""}Te queda para recuperar en otro horario.</small></span></div>`); }); }
+        out.push(`<div class="v2-recordar suave"><span class="ico" style="font-size:20px">${ll ? "🌧" : "📢"}</span><span class="tx"><b>${ll ? "Se suspendió tu clase" : "No hay clase"} ${f === hoyISO ? "de hoy" : `el ${DC[d.getDay()].toLowerCase()} ${d.getDate()}`} ${h}</b><small>${ll ? "Por lluvia. " : ""}${esPaquete(a) ? "No se descuenta de tu paquete." : "Te queda para recuperar en otro horario."}</small></span></div>`); }); }
+    // Paquete: cuando le quedan 2 o menos, aviso arriba para pagar el próximo.
+    if (esPaquete(a) && paqRestan(a) <= 2 && !paqPendiente()) { const r = paqRestan(a);
+      out.push(`<button class="v2-recordar${r > 0 ? " suave" : ""}" data-pa="pagarPaq">${icoP}<span class="tx"><b>${r > 0 ? `Te ${r === 1 ? "queda 1 clase" : `quedan ${r} clases`} de tu paquete` : "Se terminó tu paquete"}</b><small>Pagá el próximo paquete de ${paqClases(a)} clases desde la app</small></span><span class="v2-cta">Pagar</span></button>`); }
     { const px = aumentoProx(a); if (px && (tab === "inicio" || tab === "pagos")) out.push(`<div class="v2-recordar suave v2-aum">${icoP}<span class="tx"><b>Desde ${MESN[Number(px.desde.slice(5, 7)) - 1]} la clase pasa a ${money(px.precio).replace(/\$\s+/, "$")}</b><small>Hasta entonces seguís pagando ${money(px.antes).replace(/\$\s+/, "$")} por clase.</small></span></div>`); }
     if (rec) out.push(`<button class="v2-recordar" data-pa="${tab === "inicio" ? "irRec" : "v2irRec"}">${ico}<span class="tx"><b>${rec} ${rec === 1 ? "clase" : "clases"} para recuperar</b><small>Recuperala antes del ${fechaDM(bk[0].vence)} o se pierde</small></span><span class="v2-cta">Recuperar</span></button>`);
     // La regla, siempre a la vista en todas las pantallas.
-    const regla = `<div class="v2-regla" role="note"><span class="v2-regla-i" aria-hidden="true">!</span><span><b>Avisá con 24 h o más</b> y la clase te queda para recuperar: tenés <b>2 semanas</b> para recuperarla. <b class="rojo">Con menos de 24 h, la clase se pierde.</b></span></div>`;
+    const regla = esPaquete(a) ? `<div class="v2-regla" role="note"><span class="v2-regla-i" aria-hidden="true">!</span><span><b>${paqRestan(a) > 0 ? `Te ${paqRestan(a) === 1 ? "queda 1 clase" : `quedan ${paqRestan(a)} clases`} de tu paquete.` : "Se terminó tu paquete."}</b> Cada clase que venís se descuenta; si faltás, no se descuenta y seguís en tus días de siempre.</span></div>`
+      : `<div class="v2-regla" role="note"><span class="v2-regla-i" aria-hidden="true">!</span><span><b>Avisá con 24 h o más</b> y la clase te queda para recuperar: tenés <b>2 semanas</b> para recuperarla. <b class="rojo">Con menos de 24 h, la clase se pierde.</b></span></div>`;
     return regla + (out.length ? `<div class="v2-avisos">${out.join("")}</div>` : "");
   }
 
@@ -326,8 +347,8 @@
   const ESTV = { vino: ["Fuiste", "fui"], recuperando: ["Recuperaste", "fui"], falto: ["Faltaste sin avisar", "falta"], recupera: ["Avisaste · recuperás", "aviso"], lluvia: ["Clase suspendida · recuperás", "lluvia"] };
   function fichaClase(c) {
     const d = isoDate(c.fecha); const rp = P.reemp[`${c.fecha}|${c.hora}`];
-    const estado = c.aus ? (c.aus.conRecupero ? '<span class="st aviso">No venís · te quedó para recuperar</span>' : '<span class="st falta">No venís</span>')
-      : c.susp ? '<span class="st aviso">Suspendida · te queda para recuperar</span>' : c.vuelve ? '<span class="st fui">Confirmaste que venís</span>' : rp ? `<span class="st aviso">Va ${esc(rp.quien)} en tu lugar</span>` : "";
+    const PQ = esPaquete(P.a); const estado = c.aus ? (PQ ? '<span class="st aviso">No venís · no se descuenta del paquete</span>' : c.aus.conRecupero ? '<span class="st aviso">No venís · te quedó para recuperar</span>' : '<span class="st falta">No venís</span>')
+      : c.susp ? (PQ ? '<span class="st aviso">Suspendida · no se descuenta del paquete</span>' : '<span class="st aviso">Suspendida · te queda para recuperar</span>') : c.vuelve ? '<span class="st fui">Confirmaste que venís</span>' : rp ? `<span class="st aviso">Va ${esc(rp.quien)} en tu lugar</span>` : "";
     const acc = c.aus || c.vuelve || c.susp ? "" : rp ? `<button class="v2-mini" data-pa="reempNo" data-f="${c.fecha}" data-h="${c.hora}">Cancelar</button>`
       : `<button class="v2-mini rojo" data-pa="novoy" data-f="${c.fecha}" data-h="${c.hora}" data-t="${c.tipo}">No voy</button>`;
     return `<div class="v2-ficha${c.aus ? " off" : ""}"><div class="v2-fecha"><span>${DC[d.getDay()]}</span><b>${d.getDate()}</b></div>
@@ -342,7 +363,7 @@
     return `<div class="v2">${cabecera(a, estPago(a, mes))}${avisosArriba(a, "ausencias")}
       <section class="v2-sec"><div class="v2-head"><h2>No puedo ir</h2><span class="k">Próximas 3 semanas</span></div>
         ${prox.length ? `<div class="v2-fichas">${prox.map(fichaClase).join("")}</div>` : `<div class="v2-vacio">No tenés clases en las próximas 3 semanas.</div>`}
-        <p class="v2-sub">Tocá <b>No voy</b> en la clase. Si avisás con <b>24 h o más</b>, te queda para recuperar en las 2 semanas siguientes. Con menos de 24 h, la clase se pierde.</p>
+        <p class="v2-sub">Tocá <b>No voy</b> en la clase. ${esPaquete(P.a) ? 'Esa clase no se descuenta de tu paquete.' : 'Si avisás con <b>24 h o más</b>, te queda para recuperar en las 2 semanas siguientes. Con menos de 24 h, la clase se pierde.'}</p>
       </section>
       <section class="v2-programar">
         <svg class="v2-cancha" viewBox="0 0 200 120" aria-hidden="true"><g><rect x="4" y="4" width="192" height="112"/><line x1="100" y1="0" x2="100" y2="120" stroke-width="4"/><line x1="36" y1="4" x2="36" y2="116"/><line x1="164" y1="4" x2="164" y2="116"/><line x1="36" y1="60" x2="164" y2="60"/></g></svg>
@@ -359,7 +380,7 @@
           const puede = v.conRecupero && a24 && lugar && tiene && !recCancelada(v);
           const nota = !v.conRecupero || recCancelada(v) ? "" : !a24 ? "Faltan menos de 24 h: ya no se puede cambiar" : !lugar ? "Tu lugar ya lo tomó otra persona" : !tiene ? "Ya usaste esa clase para recuperar" : "";
           return `<div class="v2-ficha off"><div class="v2-fecha"><span>${DC[d.getDay()]}</span><b>${d.getDate()}</b></div>
-            <div class="v2-ficha-tx"><b>${v.hora}</b>${v.conRecupero ? (recCancelada(v) ? '<span class="st aviso">Cancelaste la recuperación · te queda para otro horario</span>' : '<span class="st aviso">Te queda para recuperar</span>') : (recCancelada(v) ? '<span class="st falta">Cancelaste la recuperación</span>' : '<span class="st falta">Avisaste tarde: no se recupera</span>')}${nota ? `<span>${nota}</span>` : ""}</div>
+            <div class="v2-ficha-tx"><b>${v.hora}</b>${esPaquete(P.a) ? '<span class="st aviso">No se descuenta de tu paquete</span>' : v.conRecupero ? (recCancelada(v) ? '<span class="st aviso">Cancelaste la recuperación · te queda para otro horario</span>' : '<span class="st aviso">Te queda para recuperar</span>') : (recCancelada(v) ? '<span class="st falta">Cancelaste la recuperación</span>' : '<span class="st falta">Avisaste tarde: no se recupera</span>')}${nota ? `<span>${nota}</span>` : ""}</div>
             <div class="v2-ficha-acc">${puede ? `<button class="v2-mini" data-pa="vuelvo" data-f="${v.fecha}" data-h="${v.hora}" data-c="${v.club}">Al final voy</button>` : ""}</div></div>`; }).join("")}</div>
         <p class="v2-sub">Podés volver atrás <b>una sola vez</b>, hasta 24 h antes y si tu lugar sigue libre.${wa ? ` ¿Otro caso? <a href="${waURL(P.info.telGabriel, `Hola Gabi! Soy ${a.nombre}. Avisé que no iba pero al final sí puedo ir. ¿Me lo corregís en la app?`)}" target="_blank" rel="noopener">Escribile a Gabriel</a>.` : ""}</p>
       </section>` : ""}

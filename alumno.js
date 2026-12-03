@@ -82,7 +82,7 @@ function iniciarPortal(perfil, u) {
   fdb.doc("publico/suspendidas").onSnapshot(d => { P.susp = (d.exists && d.data().t) || {}; pr(); }, () => {});
   fdb.collection("cupos").where("fecha", ">=", hoyISO).onSnapshot(s => { P.cupos = {}; s.docs.forEach(d => P.cupos[d.id] = d.data()); pr(); }, () => {});
   fdb.collection("reemplazos").where("alumnoId", "==", id).onSnapshot(s => { P.reemp = {}; s.docs.forEach(d => { const r = d.data(); P.reemp[`${r.fecha}|${r.hora}`] = r; }); pr(); }, () => {});
-  fdb.collection("comprobantes").where("alumnoId", "==", id).onSnapshot(s => { P.comps = {}; s.docs.forEach(d => { const c = d.data(); P.comps[c.mes] = c; }); pr(); }, () => {});
+  fdb.collection("comprobantes").where("alumnoId", "==", id).onSnapshot(s => { P.comps = {}; P.compsPaq = {}; s.docs.forEach(d => { const c = d.data(); if (c.paquete) P.compsPaq[d.id] = c; else P.comps[c.mes] = c; }); pr(); }, () => {});
   fdb.collection("avisos").where("alumnoId", "==", id).onSnapshot(s => { P.avisos = s.docs.map(d => ({ id: d.id, ...d.data() })); pr(); }, () => {});
   // Cuenta familiar: también escuchamos a los hermanos, para avisar o recuperar por todos juntos.
   P.fam = {};
@@ -217,6 +217,7 @@ const pagoVence = m => `${DIA_PAGO}/${Number(m.slice(5, 7))}`;
 function mesVencido(m) { if (!conPlazo(m)) return false; const act = mesKey(now); return m < act || (m === act && now.getDate() > DIA_PAGO); }
 // Estado del pago de un mes: "pagado" (Gabriel lo marcó o el alumno mandó el comprobante), "rechazado", "vencido" o "pendiente".
 function estPago(a, m) {
+  if (esPaquete(a)) return "pagado"; // con paquete no hay cuota mensual: lo que compró ya está pago
   const p = (a.pagos || {})[m] || {}; const c = P.comps[m];
   if (p.pagado) return "pagado";
   if (a.inicio && m < a.inicio.slice(0, 7)) return "pagado";
@@ -448,6 +449,42 @@ async function mandarComprobante(m, b) {
   finally { P.enviando = false; }
 }
 
+/* ---- Paquete de clases: pagar el próximo paquete con el comprobante ----
+   comprobantes/{alumnoId_paqN}: el primer N libre (o uno rechazado, que se puede volver a mandar). */
+function paqIdLibre(a) { const C = P.compsPaq || {}; for (let n = 1; n < 1000; n++) { const id = `${a.id}_paq${n}`; if (!C[id] || C[id].estado === "rechazado") return id; } return `${a.id}_paq${Date.now() % 1000}`; }
+function abrirPagarPaq() {
+  const a = P.a; if (!a || !esPaquete(a)) return; const tot = paqPrecio(a); P.compFoto = null; P.pagFam = [];
+  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">Paquete de ${paqClases(a)} clases</h2><div class="mega num" style="font-size:40px">${money(tot)}</div><span class="small muted">${esc(paqTxt(a, true))}. Con este pago se te suman ${paqClases(a)} clases.</span></div>
+    <div style="display:grid;gap:14px">
+      ${P.info.alias ? `<div class="msg" style="gap:8px"><span class="small"><b>1.</b> Transferí al alias <b>${esc(P.info.alias)}</b></span><button class="mini" data-pa="alias" style="justify-self:start">Copiar alias</button></div>` : ""}
+      <div class="msg" style="gap:8px"><span class="small"><b>${P.info.alias ? "2." : "1."}</b> Subí la foto o captura del comprobante</span>
+        <label class="mini" style="justify-self:start;cursor:pointer">Elegir foto<input type="file" id="compFile" accept="image/*" hidden></label>
+        <img id="compPrev" alt="Comprobante" hidden style="max-width:100%;max-height:220px;border-radius:10px;justify-self:start">
+        <span id="compEst" class="small muted"></span></div>
+      <button class="btn pri" data-pa="pagarPaqOk" id="compOk" disabled style="width:100%;font-size:16px;padding:14px">Pagar</button>
+      <button class="linkish" data-pa="cerrar" style="justify-self:center;font-size:12px;opacity:.7">Cancelar</button>
+    </div>`);
+}
+async function mandarComprobantePaq(b) {
+  const a = P.a; if (P.enviando || !a) return; if (!P.compFoto) { toast("Primero elegí la foto del comprobante"); return; }
+  P.enviando = true; b.disabled = true; b.textContent = "Enviando…";
+  const id = paqIdLibre(a), m = mesKey(now), FV = firebase.firestore.FieldValue;
+  try {
+    const bt = fdb.batch();
+    bt.set(fdb.doc("fotosPago/" + id), { alumnoId: a.id, mes: m, foto: P.compFoto });
+    bt.set(fdb.doc("comprobantes/" + id), { alumnoId: a.id, uid: P.uid, nombre: a.nombre, mes: m, monto: paqPrecio(a), estado: "enviado", aplicado: false, notificado: false, creado: FV.serverTimestamp(), paquete: true, clases: paqClases(a) });
+    const envio = bt.commit();
+    const r = await Promise.race([envio.then(() => "ok"), new Promise(ok => setTimeout(() => ok("lento"), 15000))]);
+    P.compFoto = null;
+    if (r === "lento") envio.then(() => { avisarAlInstante(); toast("Comprobante enviado ✓"); }).catch(x => { console.error(x); toast("No se pudo enviar el comprobante. Probá de nuevo."); });
+    else avisarAlInstante();
+    openSheet(`<div style="display:grid;gap:8px;text-align:center;justify-items:center"><div style="font-size:44px;line-height:1">${r === "lento" ? "📶" : "✅"}</div><h2 class="disp" style="margin:0">${r === "lento" ? "Se está enviando" : "¡Listo!"}</h2>
+      <p class="small" style="margin:0">${r === "lento" ? "La señal está lenta: tu comprobante quedó guardado y se manda solo apenas tengas conexión." : `Le llegó tu comprobante a Gabriel. En unos minutos se te suman las <b>${paqClases(a)} clases</b> del paquete.`}</p>
+      <button class="btn pri" data-pa="cerrar" style="width:100%">Listo</button></div>`);
+  } catch (x) { console.error(x); b.disabled = false; b.textContent = "Pagar"; toast("No se pudo enviar. Probá de nuevo."); }
+  finally { P.enviando = false; }
+}
+
 /* ---- Mandar a alguien en tu lugar ---- */
 function abrirReemplazo(f, h, club) {
   const d = isoDate(f);
@@ -651,6 +688,8 @@ document.addEventListener("click", async e => {
   if (pa === "reempNo") { const { f, h } = b.dataset; confirmar("¿Cancelás el reemplazo?", "Tu lugar vuelve a ser tuyo para esa clase.", "Sí, cancelar", async () => {
       await conTope(fdb.doc(`reemplazos/${P.a.id}_${f}_${hhmmDe(h)}`).delete()); return { titulo: "Listo", texto: "Cancelaste el reemplazo." }; }); return; }
   if (pa === "pagar") { abrirPagar(b.dataset.m); return; }
+  if (pa === "pagarPaq") { abrirPagarPaq(); return; }
+  if (pa === "pagarPaqOk") { await mandarComprobantePaq(b); return; }
   if (pa === "sumar") { abrirSumar(); return; }
   if (pa === "sumarElegir") { pedirSumar(b); return; }
   if (pa === "sumarCancelar") { const id = b.dataset.id; confirmar("¿Cancelás el pedido?", "Gabriel ya no lo va a ver.", "Sí, cancelar", async () => { await conTope(fdb.doc("solicitudes/" + id).delete()); return { titulo: "Pedido cancelado" }; }); return; }
@@ -664,6 +703,13 @@ document.addEventListener("click", async e => {
       confirmar(`¿Cancelás la clase extra ${cuando}?`, con ? "Como avisás con más de 24 horas, <b>no se te cobra</b>." : '<b style="color:var(--warn)">Faltan menos de 24 horas: la clase extra se cobra igual.</b> Podés avisar igual.',
         "Cancelar la clase extra", async () => { await avisarNoVoy(f, h, t);
           return { titulo: "Listo, cancelada", texto: con ? "No se te cobra." : "Quedó registrado. Como fue con menos de 24 horas, se cobra igual.", msg: `Hola Gabi, ¿cómo estás? Soy ${P.a.nombre}. Cancelé la clase extra de ${cuando}. Avisé por la app.` }; });
+      return;
+    }
+    // Paquete: si falta, esa clase no se descuenta (no importa con cuánta anticipación avise) y no recupera.
+    if (esPaquete(P.a) && t !== "recupera") {
+      confirmar(`¿No venís ${cuando}?`, "Esta clase <b>no se descuenta de tu paquete</b>. Seguís en tus días de siempre.", "Avisar que no voy", async () => {
+        await avisarNoVoy(f, h, t);
+        return { titulo: "Listo, avisado", texto: `Quedó registrado que no venís. No se descuenta de tu paquete: ${esc(paqTxt(P.a, true).toLowerCase())}.`, msg: `Hola Gabi, ¿cómo estás? Soy ${P.a.nombre}. No voy a ir ${cuando}. Avisé por la app.` }; });
       return;
     }
     confirmar(`¿No venís ${cuando}?`,
@@ -780,7 +826,7 @@ function avisadasHTML(wa) {
 function abrirVarias() {
   const cl = misClases(56).filter(c => c.tipo === "fija" && !c.aus && !c.vuelve && inicioDe(c.fecha, c.hora).getTime() > Date.now());
   const porSemana = {}; cl.forEach(c => { const d = isoDate(c.fecha); const lun = new Date(d); lun.setDate(d.getDate() - ((d.getDay() + 6) % 7)); (porSemana[toISO(lun)] = porSemana[toISO(lun)] || []).push(c); });
-  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">¿Qué clases no venís?</h2><span class="small muted">Marcá todas las que vas a faltar (próximas 8 semanas). Las que avisás con 24 horas o más te quedan para recuperar.</span></div>
+  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">¿Qué clases no venís?</h2><span class="small muted">Marcá todas las que vas a faltar (próximas 8 semanas). ${esPaquete(P.a) ? "No se descuentan de tu paquete." : "Las que avisás con 24 horas o más te quedan para recuperar."}</span></div>
     <div style="display:grid;gap:12px;max-height:52vh;overflow:auto">${Object.keys(porSemana).sort().map(k => { const d = isoDate(k);
       return `<div style="display:grid;gap:6px"><span class="flabel">Semana del ${d.getDate()}/${d.getMonth() + 1}</span>${porSemana[k].map(c => { const dd = isoDate(c.fecha); const con = conRecuperoSi(c.fecha, c.hora);
         return `<label class="row" style="grid-template-columns:auto 1fr;background:rgba(255,255,255,.6);border:1px solid var(--line-2);border-radius:14px;padding:10px 12px;gap:10px"><input type="checkbox" class="chkVar" data-f="${c.fecha}" data-h="${c.hora}" style="width:20px;height:20px"><span class="main"><span class="name">${DIAS_LARGO[dd.getDay()]} ${dd.getDate()}/${dd.getMonth() + 1} · ${c.hora}</span><span class="meta">${con ? "Te queda para recuperar" : '<span class="due">Menos de 24 h: no se recupera</span>'}</span></span></label>`; }).join("")}</div>`; }).join("") || '<div class="empty">No tenés clases para marcar.</div>'}</div>

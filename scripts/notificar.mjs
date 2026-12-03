@@ -6,7 +6,7 @@
 //    y del pago del mes (se paga del 1 al 14: avisos el 1, el 11, el 14 y el 15 si quedó vencido).
 // 4) Al profe de Jump: si a la noche le falta cargar asistencia u horas (y a la mañana si sigue faltando lo de ayer).
 import admin from "firebase-admin";
-import { venceDe, normalizar, igualRec, clasesDelDia, opcionesDelDia, libres, catsDe, catNorm, nivelCoincide, puntaAbierta, masUnaHora, sumarDias, diaSemana, hhmm, clubH, clubsDe, esFijo } from "./logica.mjs";
+import { esPaquete, venceDe, normalizar, igualRec, clasesDelDia, opcionesDelDia, libres, catsDe, catNorm, nivelCoincide, puntaAbierta, masUnaHora, sumarDias, diaSemana, hhmm, clubH, clubsDe, esFijo } from "./logica.mjs";
 
 if (!process.env.FIREBASE_SA) { console.log("Falta el secreto FIREBASE_SA: no se envía nada."); process.exit(0); }
 admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SA)) });
@@ -45,7 +45,31 @@ async function topeRecuperar(alumnoId) {
   return db.runTransaction(async tx => { const s = await tx.get(ref); const n = (s.exists && s.data().n) || 0; if (n >= 2) return false; tx.set(ref, { n: n + 1 }); return true; });
 }
 
+/* ---------- 00) Paquetes de clases: contar las clases usadas (asistencia "vino" desde que arrancó el paquete) ---------- */
+try {
+  const paqs = (await db.collection("alumnos").where("paquete.clases", ">", 0).get()).docs;
+  if (paqs.length) {
+    const desdeMin = paqs.map(d => d.data().paquete.desde || hoy).sort()[0];
+    const asis = (await db.collection("asistencia").where("fecha", ">=", desdeMin).get()).docs.map(d => d.data());
+    for (const d of paqs) {
+      const p = d.data().paquete || {}; const desde = p.desde || hoy; let n = 0;
+      for (const v of asis) { if (v.fecha < desde) continue; for (const [k, e] of Object.entries(v.marcas || {})) if (e === "vino" && k.startsWith(d.id + "|")) n++; }
+      if ((Number(p.usadas) || 0) !== n) { await d.ref.update({ "paquete.usadas": n }); console.log(`Paquete ${d.id}: ${n} clases usadas`); }
+    }
+  }
+} catch (e) { console.log("Paquetes:", e && e.message); }
+
 /* ---------- 0) Lluvia: avisar a cada alumno que se suspendió su clase ---------- */
+// Los de paquete (l.paq) van aparte, con su propia marca: el aviso al instante (Cloudflare) solo manda a "alumnos".
+{
+  const porAlumno = {}; Object.entries(tokens).forEach(([uid, t]) => { if (t.rol === "alumno" && t.alumnoId && t.tokens && t.tokens.length) (porAlumno[t.alumnoId] = porAlumno[t.alumnoId] || []).push(uid); });
+  for (const d of (await db.collection("lluvias").where("paqAvisado", "==", false).get()).docs) {
+    const ok = await db.runTransaction(async tx => { const s = await tx.get(d.ref); if (!s.exists || s.data().paqAvisado !== false) return false; tx.update(d.ref, { paqAvisado: true }); return true; });
+    if (!ok) continue;
+    const l = d.data(); const cuando = l.fecha === hoy ? "de hoy" : `del ${fechaTxt(l.fecha).replace(/^el /, "")}`;
+    for (const aid of l.paq || []) for (const uid of porAlumno[aid] || []) await enviar(uid, { title: `🌧 Se suspendió tu clase ${cuando} ${l.hora}`, body: "Por lluvia. No se descuenta de tu paquete: seguís en tus días de siempre.", tag: "lluvia-" + aid });
+  }
+}
 {
   const porAlumno = {}; Object.entries(tokens).forEach(([uid, t]) => { if (t.rol === "alumno" && t.alumnoId && t.tokens && t.tokens.length) (porAlumno[t.alumnoId] = porAlumno[t.alumnoId] || []).push(uid); });
   const pend = (await db.collection("lluvias").where("notificado", "==", false).get()).docs;
@@ -65,13 +89,15 @@ async function topeRecuperar(alumnoId) {
   for (const d of (await db.collection("suspensiones").where("notificado", "==", false).get()).docs) {
     const ok = await db.runTransaction(async tx => { const s = await tx.get(d.ref); if (!s.exists || s.data().notificado) return false; tx.update(d.ref, { notificado: true }); return true; });
     if (!ok) continue;
-    const suyas = {}; (d.data().items || []).forEach(it => (it.alumnos || []).forEach(aid => (suyas[aid] = suyas[aid] || []).push(it)));
+    const suyas = {}; (d.data().items || []).forEach(it => [...(it.alumnos || []), ...(it.paq || [])].forEach(aid => (suyas[aid] = suyas[aid] || []).push(it)));
+    const esPaqS = aid => (d.data().items || []).some(it => (it.paq || []).includes(aid));
     let n = 0;
     for (const [aid, its] of Object.entries(suyas)) {
       its.sort((x, y) => (x.fecha + x.hora).localeCompare(y.fecha + y.hora));
       const txt = its.map(it => `${it.fecha === hoy ? "hoy" : fechaTxt(it.fecha).replace(/^el /, "")} ${it.hora}`);
       const lista = txt.length > 1 ? txt.slice(0, -1).join(", ") + " y " + txt[txt.length - 1] : txt[0];
-      for (const uid of porAlumno[aid] || []) n += await enviar(uid, { title: its.length > 1 ? "📢 Se suspenden tus clases" : `📢 No hay clase ${lista}`, body: `${its.length > 1 ? `No hay clases ${lista}. Te quedan` : "Se suspende tu clase. Te queda"} para recuperar: reservá otro horario desde la app.`, tag: "suspension-" + aid });
+      const body = esPaqS(aid) ? `${its.length > 1 ? `No hay clases ${lista}.` : "Se suspende tu clase."} No se descuenta${its.length > 1 ? "n" : ""} de tu paquete.` : `${its.length > 1 ? `No hay clases ${lista}. Te quedan` : "Se suspende tu clase. Te queda"} para recuperar: reservá otro horario desde la app.`;
+      for (const uid of porAlumno[aid] || []) n += await enviar(uid, { title: its.length > 1 ? "📢 Se suspenden tus clases" : `📢 No hay clase ${lista}`, body, tag: "suspension-" + aid });
     }
     console.log(`Suspensión ${d.id}: ${n} notificaciones`);
   }
@@ -161,12 +187,15 @@ for (const d of (await db.collection("comprobantes").where("notificado", "==", f
   const c = await db.runTransaction(async tx => {
     const s = await tx.get(d.ref); const v = s.exists && s.data(); if (!v || v.notificado || v.estado !== "enviado") return null;
     const fecha = v.creado && v.creado.toDate ? new Date(v.creado.toDate().getTime() - 3 * 3600e3).toISOString().slice(0, 10) : hoy;
-    if (!v.aplicado) tx.set(db.doc("alumnos/" + v.alumnoId), { pagos: { [v.mes]: { pagado: true, monto: v.monto || 0, fecha, comprobante: true } } }, { merge: true });
+    // Paquete: se suma como una compra con el id del comprobante (si el panel ya la aplicó, queda igual).
+    if (!v.aplicado && v.paquete) tx.set(db.doc("alumnos/" + v.alumnoId), { paquete: { compras: { [d.id]: { clases: Number(v.clases) || 8, monto: v.monto || 0, mes: v.mes, fecha, comprobante: true } } } }, { merge: true });
+    else if (!v.aplicado) tx.set(db.doc("alumnos/" + v.alumnoId), { pagos: { [v.mes]: { pagado: true, monto: v.monto || 0, fecha, comprobante: true } } }, { merge: true });
     tx.update(d.ref, { aplicado: true, notificado: true }); return v;
   });
   if (!c) continue;
   const mes = MESES[Number(c.mes.slice(5, 7)) - 1] || c.mes;
-  if (!c.avisado) for (const uid of staff) await enviar(uid, { title: `${primerNombre(c.nombre)} pagó ${mes} 💸`, body: `${plata(c.monto)} · subió el comprobante. Tocá 🧾 en su ficha para verlo.`, tag: "pago-" + c.alumnoId });
+  if (!c.avisado && c.paquete) for (const uid of staff) await enviar(uid, { title: `${primerNombre(c.nombre)} pagó un paquete 💸`, body: `${plata(c.monto)} · paquete de ${Number(c.clases) || 8} clases, subió el comprobante. Tocá 🧾 en su ficha para verlo.`, tag: "pago-" + c.alumnoId });
+  else if (!c.avisado) for (const uid of staff) await enviar(uid, { title: `${primerNombre(c.nombre)} pagó ${mes} 💸`, body: `${plata(c.monto)} · subió el comprobante. Tocá 🧾 en su ficha para verlo.`, tag: "pago-" + c.alumnoId });
 }
 
 /* ---------- 2) Clases para recuperar: cada una con su vencimiento ---------- */
@@ -257,7 +286,7 @@ if (alumnosConApp.length) {
         11: { title: `Te quedan 3 días para pagar ${MESN}`, body: `${nombre}, el pago vence el 14. Tocá Pagar en la app y subí el comprobante.` },
         14: { title: `Hoy vence el pago de ${MESN} ⏳`, body: `${nombre}, hoy es el último día para pagar. Tocá Pagar en la app y subí el comprobante.` },
         15: { title: `Tu pago de ${MESN} está vencido`, body: `${nombre}, venció el 14. Pagalo cuanto antes desde la app: tocá Pagar y subí el comprobante.` } }[dia];
-      const tieneCuota = (a.horarios || []).length || ((a.pagos || {})[mesAct] || {}).monto;
+      const tieneCuota = !esPaquete(a) && ((a.horarios || []).length || ((a.pagos || {})[mesAct] || {}).monto); // con paquete no hay cuota mensual
       if (PAGO && mesAct >= "2026-11" && tieneCuota && horaAR >= 10 && horaAR < 20 && !((a.pagos || {})[mesAct] || {}).pagado) {
         const idP = `pago_${a.id}_${mesAct}_${dia}`;
         if (!(await yaEnviado(idP))) {
@@ -267,13 +296,29 @@ if (alumnosConApp.length) {
       }
     }
 
+    // Paquete: cuando le quedan 2, 1 o se terminó, un aviso para pagar el próximo (una vez por cada uno, de 10 a 20 h).
+    // El id lleva cuántas clases compró en total: con cada paquete nuevo los avisos vuelven a salir.
+    if (esPaquete(a) && horaAR >= 10 && horaAR < 20) {
+      const p = a.paquete; const compras = Object.values(p.compras || {}).filter(c => c && Number(c.clases) > 0);
+      const total = (Number(p.inicial) || 0) + compras.reduce((s, c) => s + Number(c.clases), 0); const r = total - (Number(p.usadas) || 0);
+      const n = Number(p.clases) || 8;
+      const pend = (await db.collection("comprobantes").where("alumnoId", "==", a.id).get()).docs.some(x => { const c = x.data(); return c.paquete && c.estado === "enviado" && !c.aplicado; });
+      if (r <= 2 && !pend) {
+        const k = r <= 0 ? 0 : r; const idQ = `paq_${a.id}_${total}_${k}`;
+        if (!(await yaEnviado(idQ))) await mandar(idQ, k === 0
+          ? { title: "Se terminó tu paquete de clases 🎾", body: `${nombre}, ya usaste las clases de tu paquete. Pagá el próximo de ${n} clases desde la app: tocá Pagar próximo paquete.`, tag: "paquete-" + a.id }
+          : { title: `Te ${k === 1 ? "queda 1 clase" : "quedan 2 clases"} de tu paquete 🎾`, body: `${nombre}, ya podés pagar el próximo paquete de ${n} clases desde la app: tocá Pagar próximo paquete.`, tag: "paquete-" + a.id });
+      }
+    }
+
     // El día antes (unas 26 h antes): "mañana tenés clase; si no podés, avisá ahora y la recuperás".
+    const noVaTxt = esPaquete(a) ? "avisá en la app: esa clase no se descuenta de tu paquete." : null;
     for (const f of [hoy, manana]) for (const c of clasesDelDia(a, f, avisos)) {
       if (suspendida(c.club, f, c.hora)) continue;
       const falta = (inicioDe(f, c.hora) - ahora) / 60000;
       if (falta <= 1450 || falta > 1620) continue;
       const id = `${a.id}_${f}_${hhmm(c.hora)}_dia`; if (await yaEnviado(id)) continue;
-      await mandar(id, { title: "Mañana tenés pádel 🎾", body: c.tipo === "recupera"
+      await mandar(id, { title: "Mañana tenés pádel 🎾", body: noVaTxt && c.tipo !== "recupera" ? `${nombre}, mañana a las ${c.hora} en ${lugarTxt(c.club)}. Si no podés venir, ${noVaTxt}` : c.tipo === "recupera"
         ? `${nombre}, mañana a las ${c.hora} recuperás en ${lugarTxt(c.club)}. Si no podés venir, avisá ahora en la app y la volvés a recuperar; si no avisás, se pierde.`
         : `${nombre}, mañana a las ${c.hora} en ${lugarTxt(c.club)}. Si no podés venir, avisá ahora en la app y la recuperás; si no avisás, se pierde.`, tag: "dia-antes-" + a.id });
     }

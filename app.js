@@ -39,7 +39,7 @@ $("#todayLbl").textContent = now.toLocaleDateString("es-AR",{weekday:"short",day
 
 function byClub(list){ return S.club ? list.filter(x=>enClub(x,S.club)) : list; }
 function activos(){ return byClub(S.alumnos.filter(a=>a.activo!==false)); }
-function pago(a,m=S.mes){ return a.pagos && a.pagos[m] && a.pagos[m].pagado; }
+function pago(a,m=S.mes){ if(a&&a.paquete&&Number(a.paquete.clases)>0) return montoMes(a,m)>0; /* paquete: "pagó" ese mes si compró algún paquete */ return a.pagos && a.pagos[m] && a.pagos[m].pagado; }
 const _ocu = {}; function ocurrencias(dia,m){ const k=dia+"|"+m; if(_ocu[k]!==undefined) return _ocu[k]; return (_ocu[k]=ocurrencias0(dia,m)); }
 function ocurrencias0(dia,m){ const [y,mm]=m.split("-").map(Number); let n=0; const last=new Date(y,mm,0).getDate(); for(let d=1;d<=last;d++) if(new Date(y,mm-1,d).getDay()===dia) n++; return n; }
 function diasDe(a){ return [...new Set((a.horarios||[]).map(h=>h.dia))]; }
@@ -75,9 +75,26 @@ function ultimoAumento(a){ return aumentosDe(a).filter(x=>x.desde<=mesKey(now)).
 function aumentoProx(a){ return aumentosDe(a).find(x=>!x.aplicado&&x.desde>mesKey(now))||null; }
 // Cobro fijo: si tiene "clasesFijas" (ej. 8), se le cobran siempre esas clases, sin importar cuántas trae el mes.
 function clasesCobro(a,m=S.mes){ return Number(a.clasesFijas)>0?Number(a.clasesFijas):clasesMes(a,m); }
-function cuotaMes(a,m=S.mes){ const p=precioEn(a,m); return p>0 ? clasesCobro(a,m)*p : (a.cuota||0); }
+function cuotaMes(a,m=S.mes){ if(esPaquete(a)) return 0; const p=precioEn(a,m); return p>0 ? clasesCobro(a,m)*p : (a.cuota||0); }
 function extraDias(a,m=S.mes){ if(Number(a.clasesFijas)>0) return []; return (a.horarios||[]).map(h=>Number(h.dia)).filter(d=>ocurrencias(d,m)===5); }
 function ajusteDe(a,m=S.mes){ const p=a.pagos&&a.pagos[m]; return p&&typeof p.ajuste==="number"?p.ajuste:null; }
+/* ---------- Paquete de clases (excepción por alumno; ej. Viviana, paquetes de 8) ----------
+   a.paquete = {clases:8, precio, inicial, desde:"AAAA-MM-DD", usadas, compras:{id:{clases,monto,mes,fecha}}}
+   - No paga por mes: paga paquetes. Cada clase a la que va (asistencia "Vino") descuenta 1 del paquete.
+   - Si falta (lluvia, avisó, lo que sea) no se descuenta y no recupera: sigue en sus días fijos.
+   - "usadas" lo cuenta solo el proceso automático (cada 10 min) con la asistencia desde "desde".
+   - "inicial": las clases que le quedaban cuando se activó. Cada paquete pagado es una compra con su id
+     (si se aplica dos veces, no se suma doble). Le quedan = inicial + clases compradas − usadas. */
+const esPaquete=a=>!!(a&&a.paquete&&Number(a.paquete.clases)>0);
+const paqClases=a=>Number((a.paquete||{}).clases)||8;
+const paqCompras=a=>Object.entries(((a&&a.paquete)||{}).compras||{}).filter(([,c])=>c&&Number(c.clases)>0).map(([id,c])=>({id,...c})).sort((x,y)=>String(x.fecha||"").localeCompare(String(y.fecha||"")));
+const paqRestan=a=>esPaquete(a)?(Number(a.paquete.inicial)||0)+paqCompras(a).reduce((s,c)=>s+Number(c.clases),0)-(Number(a.paquete.usadas)||0):0;
+const paqPrecio=a=>Number((a.paquete||{}).precio)>0?Number(a.paquete.precio):paqClases(a)*precioEn(a,mesKey(now));
+// Texto corto: "Te quedan 3 clases" / "Se terminó el paquete" / "Debe 1 clase"
+function paqTxt(a,vos=false){ const r=paqRestan(a);
+  if(r>0) return `${vos?"Te ":"Le "}${r===1?"queda":"quedan"} ${r} clase${r===1?"":"s"}${vos?" de tu paquete":""}`;
+  if(r===0) return vos?"Se terminó tu paquete":"Se terminó el paquete";
+  return `${vos?"Usaste":"Usó"} ${-r} clase${r===-1?"":"s"} de más`; }
 /* ---------- Clase extra: viene a un turno fuera de su día sin tener nada para recuperar, y se cobra aparte ----------
    Es una reserva "recupera" con extra:true: ocupa el lugar igual, pero no descuenta clases para recuperar.
    Se cobra en la cuota del MES SIGUIENTE (ej. una clase extra del 2/12 va en la cuota de enero).
@@ -102,8 +119,8 @@ const montoExtras=(a,m=S.mes)=>extrasCobro(a,m).reduce((s,v)=>s+precioExtra(a,v)
 function extrasTxt(a,m=S.mes){ const l=extrasCobro(a,m); if(!l.length) return "";
   const f=v=>{ const d=isoDate(v.fecha); return `${d.getDate()}/${d.getMonth()+1}`; };
   return l.length===1?`clase extra del ${f(l[0])}`:`${l.length} clases extra (${l.map(f).join(", ")})`; }
-function montoMes(a,m=S.mes){ const aj=ajusteDe(a,m); return (aj!==null?aj:cuotaMes(a,m))+montoExtras(a,m); }
-function cobradoDe(a,m=S.mes){ const p=a.pagos[m]; const aj=ajusteDe(a,m); return aj!==null?aj:(p.monto||cuotaMes(a,m)); }
+function montoMes(a,m=S.mes){ if(esPaquete(a)) return paqCompras(a).filter(c=>c.mes===m).reduce((s,c)=>s+(Number(c.monto)||0),0); /* con paquete no hay cuota: solo lo que pagó en paquetes ese mes */ const aj=ajusteDe(a,m); return (aj!==null?aj:cuotaMes(a,m))+montoExtras(a,m); }
+function cobradoDe(a,m=S.mes){ if(esPaquete(a)) return montoMes(a,m); const p=a.pagos[m]; const aj=ajusteDe(a,m); return aj!==null?aj:(p.monto||cuotaMes(a,m)); }
 function horarioTxt(a){ const dos=clubsDe(a).size>1; return (a.horarios||[]).map(h=>`${DIAS[h.dia]} ${h.hora}${dos?` (${CLUB_LBL[clubH(a,h)]})`:""}`).join(" · ") || "Sin horario"; }
 
 /* ---------- Clubes: cada horario tiene su club (hay alumnos que van a los dos) ---------- */
@@ -136,7 +153,7 @@ function recPendAvisos(a){ return avisosDe().filter(v=>v.alumnoId===a.id&&v.tipo
 // Hasta cuándo vale: una falta, 2 semanas; una recuperación cancelada a tiempo conserva el vencimiento que tenía.
 function venceAviso(a,v){ const r=recDelTurno(a,v); return r?(r.vence||venceDe(hoyISO)):venceDe(v.fecha); }
 // Devuelve las vigentes: [{vence, n}] ordenadas. a.recuperar manda en la cantidad; si tiene menos, se descuentan las que vencen antes.
-function recBuckets(a,pend=recPendAvisos(a).map(v=>venceAviso(a,v))){
+function recBuckets(a,pend){ if(esPaquete(a)) return []; /* con paquete no recupera */ if(!pend) pend=recPendAvisos(a).map(v=>venceAviso(a,v));
   const tot=Math.max(0,a.recuperar||0); const m={};
   Object.entries(a.recVence||{}).forEach(([k,n])=>{ n=Number(n)||0; if(n>0){ k=recIni(habil(k)); m[k]=(m[k]||0)+n; } });
   pend.forEach(k=>{ m[k]=(m[k]||0)+1; });
@@ -151,6 +168,7 @@ function recVenceTxt(a){ return recBuckets(a).map(x=>`${x.n} hasta el ${fechaDM(
 // Las que Gabriel carga a mano durante noviembre 2026 (clases que venían debiendo) valen todo noviembre.
 const venceManual=f=>hoyISO<"2026-12-01"?REC_INI.vence:venceDe(f);
 function recCambio(a,delta,fecha=hoyISO,quitarDe=null,manual=false){
+  if(esPaquete(a)){ const out={}; Object.keys(a.recVence||{}).forEach(k=>{ out[k]=0; }); return {recuperar:0,recVence:out}; } /* con paquete no suma ni resta clases para recuperar */
   const m={}; recBuckets(a).forEach(x=>m[x.vence]=x.n);
   if(delta>0){ const k=manual?venceManual(fecha):venceDe(fecha); m[k]=(m[k]||0)+delta; }
   else if(delta<0){ let r=-delta; const ks=Object.keys(m).sort(); if(quitarDe&&m[quitarDe]) ks.unshift(quitarDe);
@@ -423,6 +441,9 @@ function pendDuenoHTML(){ const it=[]; const mAct=mesKey(now); escucharAsMes(mAc
   // 4) Cobros
   const d=now.getDate(); if(S.mes===mAct&&d>=10){ const deb=activos().filter(a=>montoMes(a)>0&&!pago(a)&&!(a.inicio&&a.inicio.slice(0,7)>mAct));
     if(deb.length) item(d>14&&mAct>="2026-11"?"var(--k-no)":"var(--k-amb)",`<b>${deb.length} ${deb.length===1?"alumno debe":"alumnos deben"}</b> ${mAct<"2026-11"?` ${mesSolo(mAct)}`:d>14?" la cuota (vencida)":" la cuota · vence el 14"}`,`<button class="mini" data-act="verDeben">Cobrar</button>`); }
+  // 4b) Paquetes: a quién le quedan 2 o menos clases (o ya se le terminó)
+  activos().filter(a=>esPaquete(a)&&paqRestan(a)<=2).forEach(a=>{ const r=paqRestan(a);
+    item(r<=0?"var(--k-no)":"var(--k-amb)",`<b>${esc(a.nombre)}</b>: ${r>0?`le ${r===1?"queda 1 clase":"quedan 2 clases"} del paquete`:paqTxt(a).toLowerCase()}`,`<button class="mini" data-act="paqPago" data-id="${a.id}">${r>0?"Ver":"Cobrar"}</button>`); });
   // 5) Recuperaciones que vencen en los próximos 4 días
   const lim=toISO(new Date(now.getFullYear(),now.getMonth(),now.getDate()+4)); const pv=activos().filter(a=>recBuckets(a).some(b=>b.vence<=lim));
   if(pv.length) item("var(--k-amb)",`<b>${pv.length} alumno${pv.length===1?"":"s"}</b> con clases a recuperar que vencen esta semana`,`<button class="mini" data-act="tab" data-t="recuperar">Ofrecer</button>`);
@@ -605,7 +626,15 @@ function accesoEst(a){
   if(ing) return ing.notif?"app":"notif"; return usr?"creado":"sin";
 }
 const ACC_TAG={app:'<span class="tag t-ok" style="background:#1f6f43;color:#fff">📱 En la app</span>',notif:'<span class="tag t-bad" style="background:#b3261e;color:#fff">🔕 Inició sesión · falta activar notificaciones</span>',creado:'<span class="tag t-info" style="background:#3a5a8c;color:#fff">🔑 Acceso creado · no entró</span>',sin:'<span class="tag t-sin" style="background:transparent;color:#7a7f73;border:1px dashed #a3a89b">Sin acceso</span>'};
+// Fila de un alumno con paquete: en vez de la cuota del mes, cuántas clases le quedan.
+function alRowPaq(a){ const r=paqRestan(a); const ae=accesoEst(a); const ok=r>2;
+  return `<div class="row ${a.activo===false?"is-pausa":ok?"is-ok":"is-debe"}${ae&&ae!=="sin"?" acc-on":""}" data-k="${a.id}"${ae&&ae!=="sin"?' style="background:#e4e8dc"':""}><button class="main" data-act="editA" data-id="${a.id}">
+    <span class="name">${esc(a.nombre)}</span>
+    <span class="meta">${ae&&S.fPago!=="notif"?ACC_TAG[ae]:""}${tagsClub(a)}<span class="tag rec">Paquete de ${paqClases(a)} · ${esc(paqTxt(a))}</span><span>${esc(horarioTxt(a))}</span>${a.activo===false?"<span>· Pausado</span>":""}</span>
+  </button>
+  <div class="row-act">${a.activo===false?"":`<button class="msg-btn" data-act="msg" data-id="${a.id}" aria-label="Mensajes para ${esc(a.nombre)}">${WA_ICON}</button>${compDe(a)?`<button class="msg-btn" data-act="verComp" data-id="${a.id}" aria-label="Ver comprobante de ${esc(a.nombre)}" title="Comprobante" style="font-size:15px">🧾</button>`:""}<button class="pay ${ok?"ok":"no"}" data-act="paqPago" data-id="${a.id}">${r>0?`Quedan ${r}`:"Pagar paquete"}</button>`}</div></div>`; }
 function alRow(a){
+  if(esPaquete(a)) return alRowPaq(a);
   const p=pago(a); const c=montoMes(a); const aj=ajusteDe(a)!==null; const ex=extraDias(a).length; const ae=accesoEst(a);
   return `<div class="row ${a.activo===false?"is-pausa":p?"is-ok":c>0?"is-debe":""}${ae&&ae!=="sin"?" acc-on":""}" data-k="${a.id}"${ae&&ae!=="sin"?' style="background:#e4e8dc"':""}><button class="main" data-act="editA" data-id="${a.id}">
     <span class="name">${esc(a.nombre)}</span>
@@ -620,7 +649,7 @@ function vAlumnos(){
   list.sort((a,b)=>(a.activo===false)-(b.activo===false)||(a.nombre||"").localeCompare(b.nombre||""));
   const act=list.filter(a=>a.activo!==false).length;
   const cobra=a=>a.activo!==false&&montoMes(a)>0&&!(a.inicio&&a.inicio.slice(0,7)>S.mes);
-  const deben=list.filter(a=>cobra(a)&&!pago(a)), pagaron=list.filter(a=>a.activo!==false&&pago(a));
+  const deben=list.filter(a=>esPaquete(a)?a.activo!==false&&S.mes===mesKey(now)&&paqRestan(a)<=0:cobra(a)&&!pago(a)), pagaron=list.filter(a=>a.activo!==false&&pago(a)); /* paquete: debe si se le terminó */
   const fp=S.fPago||""; if(fp==="debe") list=deben; else if(fp==="pago") list=pagaron;
   const ING=S.ingresos||{}, conUsr=new Set((S.usuarios||[]).filter(u=>u.rol==="alumno"&&u.alumnoId).map(u=>u.alumnoId));
   const actv=list.filter(a=>a.activo!==false), sinEntrar=S.esOwner&&S.modo!=="profe"?S.alumnos.filter(a=>a.activo!==false&&enClub(a,S.club)&&!ING[a.id]):[], sinNotif=S.alumnos.filter(a=>a.activo!==false&&enClub(a,S.club)&&ING[a.id]&&!ING[a.id].notif);
@@ -1291,8 +1320,12 @@ async function confirmarLluvia(b){ const ts=lluviaTurnos().filter(t=>LL.sel.has(
     try{ const d=await suspRef().get(); const lim=toISO(new Date(now.getFullYear(),now.getMonth(),now.getDate()-7)); Object.keys((d.exists&&d.data().t)||{}).forEach(k=>{ if(k.split("|")[1]<lim) t[k]=FV.delete(); }); }catch(e){}
     if(!(await safe(()=>suspRef().set({t},{merge:true})))){ b.disabled=false; b.textContent="Reintentar"; return; } }
   const fallaron=[];
-  for(const t of ts){ const ids=await lluviaTurno(t.club,t.fecha,t.hora,true); if(!ids){ fallaron.push(t); continue; } tot+=ids.length; lineas.push(`${t.fecha}|${t.hora} (${t.club==="ESPACIO"?"Espacio La 10":"Jump"})`); if(ids.length) items.push({club:t.club,fecha:t.fecha,hora:t.hora,alumnos:ids});
-    if(ll&&ids.length) await safe(()=>S.db.doc(`lluvias/${t.fecha}_${t.club}_${hhmmDe(t.hora)}`).set({club:t.club,fecha:t.fecha,hora:t.hora,alumnos:ids,notificado:false,creado:firebase.firestore.FieldValue.serverTimestamp()})); }
+  // Los de paquete van aparte (paq): su aviso dice que no se les descuenta, no que recuperan.
+  const esPaqId=id=>esPaquete(S.alumnos.find(x=>x.id===id));
+  for(const t of ts){ const ids=await lluviaTurno(t.club,t.fecha,t.hora,true); if(!ids){ fallaron.push(t); continue; } tot+=ids.length; lineas.push(`${t.fecha}|${t.hora} (${t.club==="ESPACIO"?"Espacio La 10":"Jump"})`);
+    const rec=ids.filter(id=>!esPaqId(id)), paq=ids.filter(esPaqId);
+    if(ids.length) items.push({club:t.club,fecha:t.fecha,hora:t.hora,alumnos:rec,...(paq.length?{paq}:{})});
+    if(ll&&ids.length) await safe(()=>S.db.doc(`lluvias/${t.fecha}_${t.club}_${hhmmDe(t.hora)}`).set({club:t.club,fecha:t.fecha,hora:t.hora,alumnos:rec,...(paq.length?{paq,paqAvisado:false}:{}),notificado:false,creado:firebase.firestore.FieldValue.serverTimestamp()})); }
   if(fallaron.length){ const t={}; fallaron.forEach(x=>t[suspKey(x.club,x.fecha,x.hora)]=FV.delete()); await safe(()=>suspRef().set({t},{merge:true})); fallaron.forEach(x=>LL.ya.delete&&LL.ya.delete(x.k)); }
   if(!ll&&items.length) await safe(()=>S.db.collection("suspensiones").doc(`${Date.now().toString(36)}`).set({items,notificado:false,creado:firebase.firestore.FieldValue.serverTimestamp()}));
   const fechas=[...new Set(ts.map(t=>t.fecha))].sort(); const dias=listaY(fechas.map(fechaTxtLL)); const club=LL.club?` en ${LL.club==="ESPACIO"?"Espacio La 10":"Jump"}`:"";
@@ -1644,17 +1677,34 @@ const iniciales=n=>String(n||"").trim().split(/\s+/).filter(Boolean).slice(0,2).
 // Estado de la ficha abierta: si hay cambios sin guardar, y la pestaña que estaba mirando (para volver a la misma si la ficha se reabre sola).
 const FA={dirty:false,cont:null,pase:false,last:{id:"",tab:"res",t:0}};
 // Acciones que salen de la ficha (o la vuelven a abrir): con cambios sin guardar, primero pregunta.
-const FA_SALE=new Set(["close","msg","accClave","accesoCrear","resetPrueba","aumUno","accPruebaPago","accVincular","accDesvincular","ausCargar","avisoDeshacer","verComp"]);
+const FA_SALE=new Set(["close","msg","paqPago","accClave","accesoCrear","resetPrueba","aumUno","accPruebaPago","accVincular","accDesvincular","ausCargar","avisoDeshacer","verComp"]);
 // Botones que cambian algo del formulario sin disparar "input" (cuentan como cambio sin guardar).
 const FA_CAMBIA=new Set(["stepRec","hadd","hdel","pmModo","pmDur","iniAnt","catPick"]);
 function faEstado(a){ const m=mesKey(now), out=[];
   out.push(a.activo===false?`<span class="fa2-sp bad">En pausa</span>`:`<span class="fa2-sp ok">● Activo</span>`);
-  if(a.activo!==false&&montoMes(a,m)>0){ const c=S.mes===m?compDe(a):null;
+  if(a.activo!==false&&esPaquete(a)){ const r=paqRestan(a); out.push(`<span class="fa2-sp ${r>2?"ok":r>0?"rec":"bad"}">Paquete · ${esc(paqTxt(a).toLowerCase())}</span>`); }
+  else if(a.activo!==false&&montoMes(a,m)>0){ const c=S.mes===m?compDe(a):null;
     out.push(pago(a,m)?`<span class="fa2-sp ok">Pagó ${mesSolo(m)}</span>`:c&&c.estado==="enviado"?`<span class="fa2-sp rec">Mandó comprobante</span>`:`<span class="fa2-sp bad">${now.getDate()>14?"Cuota vencida":"Debe "+mesSolo(m)}</span>`); }
   const bk=recBuckets(a), n=bk.reduce((s,x)=>s+x.n,0); if(n) out.push(`<span class="fa2-sp rec">${n} para recuperar · hasta ${fechaDM(bk[0].vence)}</span>`);
   if(esNuevo(a)) out.push(`<span class="fa2-sp nuevo">Nuevo</span>`);
   return out.join(""); }
-function faCuota(a){ const m=mesKey(now), mt=montoMes(a,m), pr=precioEn(a,m), n=clasesCobro(a,m), pg=(a.pagos||{})[m]||{}, ok=pago(a,m), c=S.mes===m?compDe(a):null;
+// Tarjeta del paquete (en vez de la cuota del mes): cuántas le quedan, el último pago y el botón para cobrar.
+function faPaquete(a){ const r=paqRestan(a), cs=paqCompras(a), ult=cs[cs.length-1], c=compDe(a,mesKey(now));
+  const tag=r>2?`<span class="fa2-tag ok">Al día</span>`:r>0?`<span class="fa2-tag rec">Le quedan pocas</span>`:`<span class="fa2-tag bad">Tiene que pagar</span>`;
+  return `<div class="fa2-cuota"><div class="fa2-cuota-t"><span>Paquete de ${paqClases(a)} clases</span>${tag}</div>
+    <div class="fa2-big num">${Math.max(0,r)} <small style="font-size:.45em;font-weight:600">${r===1?"clase le queda":"clases le quedan"}</small></div>
+    <div class="fa2-calc num">${r<0?`Usó ${-r} de más · `:""}Usó ${Number(a.paquete.usadas)||0} desde el ${fechaDM(a.paquete.desde||hoyISO)} · paquete ${money(paqPrecio(a))}</div>
+    <div class="fa2-cuota-f"><span class="fa2-pay${r>0?" ok":""}">${ult?`Último pago: ${fechaDM(ult.fecha)}${ult.comprobante?" · con comprobante":""}`:"Todavía no pagó paquetes por la app"}</span><span style="display:flex;gap:6px">${c?`<button type="button" class="fa2-b2" data-act="verComp" data-id="${a.id}">Ver comprobante</button>`:""}<button type="button" class="fa2-b2" data-act="paqPago" data-id="${a.id}">Pagó paquete</button></span></div></div>`; }
+// Ventana del paquete: cuántas le quedan, registrar que pagó y los pagos anteriores.
+function openPaq(a){ const r=paqRestan(a), cs=paqCompras(a).slice().reverse(), url=a.tel?waURL(a.tel,`Hola ${nombreCorto(a.nombre)}! ${r>0?`Te ${r===1?"queda 1 clase":`quedan ${r} clases`} de tu paquete.`:"Se terminó tu paquete de clases."} El próximo paquete de ${paqClases(a)} clases es ${money(paqPrecio(a))}.${S.cfg&&S.cfg.alias?` Alias: ${S.cfg.alias}.`:""} Lo podés pagar desde la app 🎾`):"";
+  openSheet(`<div style="display:grid;gap:4px"><span class="flabel">Paquete de ${paqClases(a)} clases</span><h2 class="disp">${esc(a.nombre)}</h2><span class="small">${esc(paqTxt(a))} · usó ${Number(a.paquete.usadas)||0} desde el ${fechaDM(a.paquete.desde||hoyISO)}</span></div>
+    <div class="msg" style="gap:8px"><b>¿Pagó otro paquete?</b><span class="small muted">Se le suman ${paqClases(a)} clases y entra en la plata de ${mesSolo(mesKey(now))}.</span>
+      <div class="field" style="margin:0"><label for="paqMonto">Monto</label><input id="paqMonto" type="number" inputmode="numeric" min="0" step="500" value="${paqPrecio(a)||""}"></div>
+      <button class="mini go" data-act="paqOk" data-id="${a.id}" style="justify-self:start">Pagó paquete de ${paqClases(a)}</button></div>
+    ${url?`<a class="mini" href="${url}" target="_blank" rel="noopener" style="justify-self:start">Avisarle por WhatsApp</a>`:""}
+    ${cs.length?`<div style="display:grid;gap:6px"><b class="small">Pagos de paquetes</b><div class="list">${cs.slice(0,8).map(c=>`<div class="row"><span class="main"><span class="name num">${fechaDM(c.fecha||hoyISO)} · ${money(Number(c.monto)||0)}</span><span class="meta">${Number(c.clases)} clases${c.comprobante?" · con comprobante":c.manual?" · cargado a mano":""}</span></span><button class="mini" data-act="paqBorrar" data-id="${a.id}" data-c="${esc(c.id)}">Borrar</button></div>`).join("")}</div></div>`:""}
+    <div style="display:flex;justify-content:flex-end"><button class="mini" data-act="close">Cerrar</button></div>`); }
+function faCuota(a){ if(esPaquete(a)) return faPaquete(a); const m=mesKey(now), mt=montoMes(a,m), pr=precioEn(a,m), n=clasesCobro(a,m), pg=(a.pagos||{})[m]||{}, ok=pago(a,m), c=S.mes===m?compDe(a):null;
   const tag=!mt?"":ok?`<span class="fa2-tag ok">Pagada</span>`:`<span class="fa2-tag bad">${now.getDate()>14?"Vencida":"Vence el 14"}</span>`;
   return `<div class="fa2-cuota"><div class="fa2-cuota-t"><span>Cuota de ${mesSolo(m)}</span>${tag}</div>
     <div class="fa2-big num">${money(mt)}</div>
@@ -1773,10 +1823,15 @@ function formAlumno(a={},leadId=""){
       </section>
       <section class="fa2-pane" data-pane="pag" ${tab0==="pag"?"":"hidden"}>
         <div class="fa2-kv"><label class="fa2-kc" for="aPrecio"><span>Precio por clase</span><span class="fa2-money"><i>$</i>${precioIn}</span></label>
-          <div class="fa2-kc"><span>Cuota de ${mesSolo(S.mes)}</span><b class="num" id="faMesBig">${money(cuotaMes(a))}</b><small id="faMesSub"></small></div></div>
+          <div class="fa2-kc"><span id="faMesLbl">Cuota de ${mesSolo(S.mes)}</span><b class="num" id="faMesBig">${money(cuotaMes(a))}</b><small id="faMesSub"></small></div></div>
         <p id="aCalc" hidden></p>
         <label class="fa2-card fa2-chk" for="aFijoOn"><input type="checkbox" id="aFijoOn" ${Number(a.clasesFijas)>0?"checked":""}><span class="fa2-box">${fi("check")}</span><span>Cobrarle siempre <input id="aFijo" class="fa2-pill num" type="number" inputmode="numeric" min="1" max="31" value="${Number(a.clasesFijas)||8}" aria-label="Clases por mes"> clases por mes</span></label>
         <p class="fa2-hint">${fi("info")}<span>Sin clase extra, hasta que lo saques.</span></p>
+        <label class="fa2-card fa2-chk" for="aPaqOn"><input type="checkbox" id="aPaqOn" ${esPaquete(a)?"checked":""}><span class="fa2-box">${fi("check")}</span><span>Paga por <b>paquete</b> de <input id="aPaqN" class="fa2-pill num" type="number" inputmode="numeric" min="1" max="40" value="${paqClases(a)}" aria-label="Clases por paquete"> clases</span></label>
+        <div class="fa2-card fa2-form" id="aPaqBox" ${esPaquete(a)?"":"hidden"}>
+          <div class="fa2-f2"><div class="fa2-f"><label for="aPaqR">Le quedan ahora</label><input id="aPaqR" type="number" inputmode="numeric" min="-20" max="80" value="${esPaquete(a)?paqRestan(a):paqClases(a)}" data-orig="${esPaquete(a)?paqRestan(a):""}"></div>
+          <div class="fa2-f"><label for="aPaqP">Precio del paquete</label><input id="aPaqP" type="number" inputmode="numeric" min="0" step="500" value="${Number((a.paquete||{}).precio)||""}" placeholder="${paqClases(a)*(a.precioClase||0)||""}"></div></div></div>
+        <p class="fa2-hint">${fi("info")}<span>Con paquete no paga por mes ni recupera: cada clase que viene (asistencia "Vino") descuenta 1, y si falta no se descuenta. "Le quedan ahora" cuenta hasta hoy inclusive. Si dejás el precio vacío, es clases × precio por clase.</span></p>
         <h3 class="fa2-sh">Aumentos ${a.precioClase>0?`<button type="button" class="fa2-sh-a" data-act="aumUno" data-id="${a.id}">${fi("plus")} Registrar</button>`:""}</h3>
         ${aumentosDe(a).length?`<div class="fa2-card fa2-ls">${aumHistTxt(a).reverse().map(t=>`<div class="fa2-li"><span class="fa2-ic">${fi("up")}</span><span class="fa2-m"><b class="num">${esc(t)}</b></span></div>`).join("")}</div>`:`<p class="fa2-empty">Todavía no tiene aumentos registrados.</p>`}
         ${aumTxt?`<p class="fa2-hint">${fi("up")}<span>${aumTxt}</span></p>`:""}
@@ -1799,8 +1854,10 @@ function formAlumno(a={},leadId=""){
   }
   openSheet(`<form id="fA" novalidate class="fa2${nuevo?" fa2-nuevo":""}" data-id="${a.id||""}" data-lead="${leadId}">${html}</form>`,null,"fa2-sheet");
   const calc=()=>{ const f=$("#fA"); if(!f) return; const tmp={precioClase:Number($("#aPrecio").value)||0,horarios:[...f.querySelectorAll(".hrow .hd")].map(s=>({dia:Number(s.value)})),clasesFijas:$("#aFijoOn")&&$("#aFijoOn").checked?Number($("#aFijo").value)||0:0};
+    { const pb=$("#aPaqBox"), po=$("#aPaqOn"); if(pb&&po) pb.hidden=!po.checked; }
     const ex=extraDias(tmp).length; $("#aCalc").textContent=tmp.precioClase?`${mesLbl(S.mes)}: ${clasesCobro(tmp)} clases = ${money(cuotaMes(tmp))}${tmp.clasesFijas?" (cobro fijo)":""}${ex?" (incluye clase extra)":""}`:"";
-    if($("#faMesBig")){ $("#faMesBig").textContent=money(cuotaMes(tmp)); $("#faMesSub").textContent=tmp.precioClase?`${clasesCobro(tmp)} clases${tmp.clasesFijas?" · cobro fijo":""}${ex?" · con clase extra":""}`:"Sin precio cargado"; }
+    if($("#faMesBig")){ $("#faMesBig").textContent=money(cuotaMes(tmp)); $("#faMesSub").textContent=tmp.precioClase?`${clasesCobro(tmp)} clases${tmp.clasesFijas?" · cobro fijo":""}${ex?" · con clase extra":""}`:"Sin precio cargado"; $("#faMesLbl").textContent=`Cuota de ${mesSolo(S.mes)}`;
+      const po=$("#aPaqOn"); if(po&&po.checked){ const n=Number($("#aPaqN").value)||8, pr=Number($("#aPaqP").value)||n*tmp.precioClase; $("#faMesLbl").textContent="Paquete"; $("#faMesBig").textContent=money(pr); $("#faMesSub").textContent=`${n} clases · sin cuota mensual`; $("#aPaqP").placeholder=String(n*tmp.precioClase||""); } }
     const pr=$("#aPromo"); if(pr){ const ini=$("#aIni").value||hoyISO; const modo=(f.querySelector('[data-act="pmModo"][aria-pressed="true"]')||{}).dataset.m||"este";
       const dur=Number((f.querySelector('[data-act="pmDur"][aria-pressed="true"]')||{dataset:{n:1}}).dataset.n)||1; $("#aDurBox").hidden=!Number(pr.value);
       $("#aPromoCalc").textContent=(tmp.precioClase||Number(pr.value))&&tmp.horarios.length?planPrimerMes(tmp,ini,Number(pr.value)||0,modo,dur).txt:"Cargá el precio por clase y los horarios y te calculo el primer mes."; } };
@@ -1859,14 +1916,18 @@ async function setPago(a,val,rechazar=false){
 }
 /* ---------- Comprobantes que sube el alumno al pagar ----------
    comprobantes/{alumnoId_mes} = datos · fotosPago/{alumnoId_mes} = la foto. Al llegar uno, el mes queda pagado solo. */
-function compDe(a,m=S.mes){ return (S.comps||{})[`${a.id}_${m}`]||null; }
+function compDe(a,m=S.mes){ if(esPaquete(a)) return Object.values(S.comps||{}).filter(c=>c.alumnoId===a.id&&c.paquete&&c.mes===m).sort((x,y)=>(msTs(y.creado)||0)-(msTs(x.creado)||0))[0]||null; /* paquete: el último comprobante de paquete del mes */
+  return (S.comps||{})[`${a.id}_${m}`]||null; }
+// Compra de un paquete (con comprobante o cargada a mano): se guarda con su id, así no se suma dos veces.
+const paqCompraData=(id,c)=>({paquete:{compras:{[id]:c}}});
 const compAplicando=new Set();
 function aplicarComprobantes(){
   if(!S.esOwner||!S.db||!S.loaded.a) return;
   Object.values(S.comps||{}).filter(c=>c.estado==="enviado"&&!c.aplicado&&!compAplicando.has(c.id)).forEach(async c=>{
     const a=S.alumnos.find(x=>x.id===c.alumnoId); if(!a) return; compAplicando.add(c.id);
     try{ const bt=S.db.batch(); const f=c.creado&&c.creado.toDate?toISO(c.creado.toDate()):hoyISO;
-      bt.set(colA().doc(a.id),{pagos:{[c.mes]:{pagado:true,monto:c.monto||montoMes(a,c.mes),fecha:f,comprobante:true}}},{merge:true});
+      if(c.paquete) bt.set(colA().doc(a.id),paqCompraData(c.id,{clases:Number(c.clases)||paqClases(a),monto:Number(c.monto)||0,mes:c.mes,fecha:f,comprobante:true}),{merge:true});
+      else bt.set(colA().doc(a.id),{pagos:{[c.mes]:{pagado:true,monto:c.monto||montoMes(a,c.mes),fecha:f,comprobante:true}}},{merge:true});
       bt.update(S.db.doc("comprobantes/"+c.id),{aplicado:true}); await bt.commit(); }
     catch(e){ console.error(e); compAplicando.delete(c.id); } });
 }
@@ -1890,7 +1951,7 @@ async function guardarTurnoCat(b){
 }
 async function verComprobante(a){
   const c=compDe(a); if(!c) return;
-  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">${esc(a.nombre)}</h2><span class="small muted" style="text-transform:capitalize">Comprobante de ${mesLbl(c.mes)} · ${money(c.monto||montoMes(a,c.mes))}${c.estado==="rechazado"?" · <b style='color:var(--warn)'>rechazado</b>":""}</span></div>
+  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">${esc(a.nombre)}</h2><span class="small muted">${c.paquete?`Comprobante del paquete de ${Number(c.clases)||8} clases · ${mesLbl(c.mes)}`:`Comprobante de ${mesLbl(c.mes)}`} · ${money(c.monto||montoMes(a,c.mes))}${c.estado==="rechazado"?" · <b style='color:var(--warn)'>rechazado</b>":""}</span></div>
     <div id="compImg" class="small muted">Cargando foto…</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${c.estado==="enviado"?`<button class="mini" data-act="compRech" data-id="${a.id}" style="color:var(--warn)">Rechazar pago</button>`:""}<button class="mini go" data-act="close">Cerrar</button></div>`);
   try{ const d=await S.db.doc("fotosPago/"+c.id).get(); const el=$("#compImg"); if(!el) return;
@@ -1980,7 +2041,12 @@ document.addEventListener("click",async e=>{
     case "sinCatOk": if(A) await ponerSinCat(A,b.dataset.v); break;
     case "turnoCat": if(S.modo==="profe"&&b.dataset.club!=="JUMP") break; openTurnoCat(b.dataset.club,Number(b.dataset.dia),b.dataset.hora); break;
     case "turnoCatOk": guardarTurnoCat(b); break;
-    case "compRech": if(A){ const c=compDe(A); if(c&&await setPago(A,false,true)){ closeSheet(); toast(`${A.nombre}: pago rechazado, le aparece para volver a mandarlo`); } } break;
+    case "paqPago": if(A) openPaq(A); break;
+    case "paqOk": if(A&&esPaquete(A)){ const n=paqClases(A), monto=Number(($("#paqMonto")||{}).value)||paqPrecio(A); const id="m"+Date.now().toString(36);
+      if(await safe(()=>colA().doc(A.id).set(paqCompraData(id,{clases:n,monto,mes:mesKey(now),fecha:hoyISO,manual:true}),{merge:true}))){ closeSheet(); toast(`${A.nombre}: pagó el paquete de ${n} · ${money(monto)}`,()=>colA().doc(A.id).set({paquete:{compras:{[id]:firebase.firestore.FieldValue.delete()}}},{merge:true})); } } break;
+    case "paqBorrar": if(A&&b.dataset.c&&confirm("¿Borrar este pago de paquete? Se le restan esas clases.")){ if(await safe(()=>colA().doc(A.id).set({paquete:{compras:{[b.dataset.c]:firebase.firestore.FieldValue.delete()}}},{merge:true}),"Pago borrado")) closeSheet(); } break;
+    case "compRech": if(A&&esPaquete(A)){ const c=compDe(A); if(c&&await safe(async()=>{ const bt=S.db.batch(); bt.set(colA().doc(A.id),{paquete:{compras:{[c.id]:firebase.firestore.FieldValue.delete()}}},{merge:true}); bt.update(S.db.doc("comprobantes/"+c.id),{estado:"rechazado"}); await bt.commit(); })){ closeSheet(); toast(`${A.nombre}: pago del paquete rechazado, le aparece para volver a mandarlo`); } break; }
+      if(A){ const c=compDe(A); if(c&&await setPago(A,false,true)){ closeSheet(); toast(`${A.nombre}: pago rechazado, le aparece para volver a mandarlo`); } } break;
     case "asCSV": exportAsist(); break;
     case "irAsist": S.asFecha=b.dataset.f; if(b.dataset.c) S.asClub=b.dataset.c; if(S.modo!=="profe") S.prevTab=S.tab; S.tab="asist"; render(); scrollTo(0,0); break;
     case "irHoras": S.horasFecha=b.dataset.f; S.tab="horas"; render(); setTimeout(()=>{ const el=document.querySelector('[data-act="hStep"]'); el&&el.scrollIntoView({block:"center"}); },50); break;
@@ -2070,6 +2136,13 @@ document.addEventListener("submit",async e=>{
     const horarios=[...f.querySelectorAll(".hrow")].map(r=>{const h={dia:Number(r.querySelector(".hd").value),hora:r.querySelector("input").value,club:r.querySelector(".hc").value}; if(r.dataset.nivel) h.nivel=r.dataset.nivel; { const pa=S.alumnos.find(x=>x.id===f.dataset.id); const ph=pa&&(pa.horarios||[]).find(x=>x.dia===h.dia&&x.hora===h.hora&&clubH(pa,x)===h.club); if(ph&&ph.desde&&ph.desde>hoyISO.slice(0,8)+"01") h.desde=ph.desde; } return h;}).filter(h=>h.hora);
     const data={nombre:$("#aNom").value.trim(),club:$("#aClub").value,tel:$("#aTel").value.trim(),categoria:$("#aCat").value.trim(),precioClase:Number($("#aPrecio").value)||0,horarios,notas:$("#aNota").value.trim(),clasesFijas:$("#aFijoOn")&&$("#aFijoOn").checked?Math.max(1,Math.min(31,Number($("#aFijo").value)||8)):0};
     const prevA=S.alumnos.find(x=>x.id===f.dataset.id)||{}; const pendA=prevA.id?recPendAvisos(prevA):[];
+    // Paquete: se guarda campo por campo (con "paquete.x") para no pisar las compras ni lo usado.
+    { const po=$("#aPaqOn"); if(po&&prevA.id){ const era=esPaquete(prevA);
+      if(po.checked){ const n=Math.max(1,Math.min(40,Number($("#aPaqN").value)||8)); const quedan=Math.round(Number($("#aPaqR").value)||0); const pr=Number($("#aPaqP").value)||0;
+        data["paquete.clases"]=n; data["paquete.precio"]=pr; data.clasesFijas=0;
+        if(!era){ data["paquete.desde"]=toISO(new Date(now.getFullYear(),now.getMonth(),now.getDate()+1)); /* "le quedan ahora" ya cuenta hasta hoy: se descuenta desde mañana */ data["paquete.usadas"]=0; data["paquete.inicial"]=quedan-paqCompras(prevA).reduce((s,c)=>s+Number(c.clases),0); data.recuperar=0; data.recVence=Object.fromEntries(Object.keys(prevA.recVence||{}).map(k=>[k,0])); }
+        else if(String(quedan)!==$("#aPaqR").dataset.orig) data["paquete.inicial"]=(Number(prevA.paquete.inicial)||0)+quedan-paqRestan(prevA); }
+      else if(era) data["paquete.clases"]=0; } }
     { const el=$("#aRec"); /* en el alta de un alumno nuevo no existe este contador */ if(el){ const dRec=(Number(el.textContent)||0)-(Number(el.dataset.orig)||0); if(dRec) Object.assign(data,recCambio(prevA,dRec,hoyISO,null,true)); } }
     if(!data.nombre){ toast("Falta el nombre del alumno."); const n=$("#aNom"); if(n){ const p=n.closest(".fa2-pane"); if(p&&p.hidden) faTab(p.dataset.pane); n.scrollIntoView({block:"center",behavior:"smooth"}); setTimeout(()=>n.focus(),300); } return; }
     const id=f.dataset.id,lead=f.dataset.lead;
