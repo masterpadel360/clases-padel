@@ -1328,3 +1328,13 @@ html.v2.v2-staff #overlay .sheet:not(.fa2-sheet) .sec-head::after{display:none}
 .cal-l{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:10px;font-size:11.5px;color:#5c6655}
 .cal-l i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
 .cal-l i.v{background:#2f7a4d}.cal-l i.f{background:#b3261e}.cal-l i.g{background:#c9ccc2}.cal-l i.s{box-shadow:inset 0 0 0 1.5px #b3261e}
+/* Asistencia de Jump para Gabriel: solo para ver (la carga Esteban) */
+#staffApp.as-ver .as2-x,#staffApp.as-ver .as2-todos,#staffApp.as-ver .as2-sub,#staffApp.as-ver [data-act="asRecAdd"],#staffApp.as-ver [data-act="asLluvia"],#staffApp.as-ver [data-act="asTodos"]{display:none!important}
+#staffApp.as-ver .as2-main{cursor:default}
+/* Quién viene */
+.qv-dots{display:flex;gap:4px;align-items:center}
+.qd{display:inline-block;width:12px;height:12px;border-radius:4px;vertical-align:-1px;margin-right:2px}
+.qd.v{background:#2f7a4d}.qd.f{background:#b3261e}.qd.g{background:#c9ccc2}.qd.s{box-shadow:inset 0 0 0 1.5px #b3261e;background:transparent}
+.qv-pct{font-weight:800;font-size:15px;padding:2px 8px;border-radius:8px;background:#eef0ea;color:#5c6655;flex:none}
+.qv-pct.ok{background:#e3f1e8;color:#2f7a4d}.qv-pct.mid{background:#fbf0d9;color:#8a5a00}.qv-pct.bad{background:#fbe3df;color:#b3261e}
+.qv-alerta{box-shadow:inset 3px 0 0 #b3261e}

@@ -235,7 +235,7 @@ try {
       const ult = malas[0]; const id = `racha_${a.id}_${ult.f}_${hhmm(ult.hora)}`;
       if ((await db.doc("recordatorios/" + id).get()).exists) continue;
       const sin = malas.filter(x => x.e === "falto").length; const ultVino = [...L].reverse().find(x => x.e === "vino");
-      for (const uid of staff) await enviar(uid, { title: `⚠️ ${a.nombre}: ${malas.length} faltas seguidas`, body: `${CLUB[ult.club] || ult.club} · ${malas.length} clases seguidas sin venir${sin ? ` (${sin} sin avisar)` : ""}.${ultVino ? ` Vino por última vez ${fechaTxt(ultVino.f)}.` : ""} Está en Alumnos → Se están yendo.`, tag: "racha-" + a.id });
+      for (const uid of staff) await enviar(uid, { title: `⚠️ ${a.nombre}: ${malas.length} faltas seguidas`, body: `${CLUB[ult.club] || ult.club} · ${malas.length} clases seguidas sin venir${sin ? ` (${sin} sin avisar)` : ""}.${ultVino ? ` Vino por última vez ${fechaTxt(ultVino.f)}.` : ""} Mirá Asistencia → Quién viene.`, tag: "racha-" + a.id });
       await db.doc("recordatorios/" + id).set({ enviado: admin.firestore.FieldValue.serverTimestamp() });
       console.log(`Faltas seguidas: ${a.id} (${malas.length})`);
     }

@@ -438,9 +438,6 @@ function pendDuenoHTML(){ const it=[]; const mAct=mesKey(now); escucharAsMes(mAc
   // 1c) Pedidos de primera clase desde la página: Gabriel los confirma (o no)
   (S.nuevosPend||[]).filter(v=>v.reserva).sort((x,y)=>(x.reserva.fecha+x.reserva.hora).localeCompare(y.reserva.fecha+y.reserva.hora)).forEach(v=>{ const r=v.reserva; const t=turnosGrilla(r.club).find(x=>x.dia===Number(r.dia)&&x.hora===r.hora); const url=waURL(v.tel,`Hola ${nombreCorto(v.nombre)}! Soy Gabriel, de las clases de pádel. Vi que pediste tu primera clase el ${fmtCorto(r.fecha)} a las ${r.hora}.`);
     item("#13834f",`📝 <b>${esc(v.nombre)}</b> pide su primera clase · <b>${fmtCorto(r.fecha)} ${r.hora}</b> · ${clubN(r.club)} · nivel ${esc(v.nivel||"?")}${t?` · hoy hay ${t.al.length}/${CUPO} fijos`:""}`,`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="mini go" data-act="nvOk" data-uid="${v.id}">Confirmar</button><button class="mini" data-act="nvNo" data-uid="${v.id}">No puedo</button>${url?`<a class="mini" href="${url}" target="_blank" rel="noopener">WhatsApp</a>`:""}</span>`); });
-  // 1d) Alumnos que se están yendo (faltan seguido, no vienen, no pagan, no abren la app)
-  { const rl=riesgoLista().filter(x=>!x.r.escrito), n=rl.length, seg=rl.filter(x=>x.r.mot.includes("seguidas")).length;
-    if(n) item(seg?"var(--k-no)":"var(--k-amb)",`⚠️ <b>${n} alumno${n===1?"":"s"}</b> se ${n===1?"está":"están"} yendo${seg?` · ${seg} con faltas seguidas`:""}`,`<button class="mini" data-act="tab" data-t="riesgo">Ver</button>`); }
   // 2) Avisos de alumnos sin ver
   const nAv=S.avisos.filter(v=>!v.visto&&!S.vistos[v.id]).length;
   if(nAv) item("var(--k-amb)",`<b>${nAv} aviso${nAv===1?"":"s"}</b> de alumnos sin ver`,`<a class="mini" href="#secAvisos">Ver</a>`);
@@ -1150,11 +1147,41 @@ async function marcar(a,hora,estado){
   if(await guardarAsist() && delta) await setRec(a,delta,S.asFecha);
   if(delta>0) toast(`${a.nombre}: +1 clase a recuperar`);
 }
-/* ---------- Asistencia: tres partes. Por día (tomar asistencia), Lluvia (registro de suspendidas) y Faltas (quién no fue). ---------- */
+/* ---------- Asistencia: Por día (tomar asistencia), Quién viene (por alumno), Lluvia y Faltas. ---------- */
+// Gabriel trabaja en Espacio: ahí toma asistencia. La de Jump la toma Esteban: Gabriel solo la ve.
+const CLUB_GABRIEL="ESPACIO";
+const soloVerAsist=()=>S.esOwner&&S.modo!=="profe"&&S.tab==="asist"&&(S.asVista||"dia")==="dia"&&S.asClub!==CLUB_GABRIEL;
+const AS_MARCAR=new Set(["marca","asRecApp","asRecNo","asRecQuitar","asRecAdd","asRecSel","asExtraSel","asExtraQuitar","asAExtra","asTodos","asLluvia"]);
+document.addEventListener("click",e=>{ if(!window.MODO_STAFF||!soloVerAsist()) return; const b=e.target.closest&&e.target.closest("[data-act]"); if(!b||!AS_MARCAR.has(b.dataset.act)) return;
+  e.preventDefault(); e.stopImmediatePropagation(); toast("La asistencia de Jump la carga Esteban: acá solo la ves"); },true);
 const RG={mes:null,club:"",q:"",key:"",cargando:false,as:[],av:[],err:false};
 function asistTabs(){ const v=S.asVista||"dia";
-  return `<div class="seg" role="group" aria-label="Asistencia" style="margin:4px 0 10px">${[["dia","Por día"],["lluvia","🌧 Lluvia"],["faltas","Faltas"]].map(([k,l])=>`<button type="button" class="seg-b" data-act="asVista" data-v="${k}" aria-pressed="${v===k}">${l}</button>`).join("")}</div>`; }
-function vAsist(){ const v=S.asVista||"dia"; if(v==="dia") return asistTabs()+vAsistDia(); return asistTabs()+vRegistro(v); }
+  return `<div class="seg" role="group" aria-label="Asistencia" style="margin:4px 0 10px;grid-template-columns:repeat(${S.modo==="profe"?3:4},minmax(0,1fr))">${[["dia","Por día"],...(S.modo==="profe"?[]:[["quien","Quién viene"]]),["lluvia","🌧 Lluvia"],["faltas","Faltas"]].map(([k,l])=>`<button type="button" class="seg-b" data-act="asVista" data-v="${k}" aria-pressed="${v===k}">${l}</button>`).join("")}</div>`; }
+function vAsist(){ const v=S.asVista||"dia"; if(v==="dia") return asistTabs()+vAsistDia(); if(v==="quien") return asistTabs()+vQuien(); return asistTabs()+vRegistro(v); }
+/* ---------- Quién viene: cada alumno del club, de los que más faltan a los que más vienen (últimas 4 semanas) ---------- */
+function vQuien(){ const club=S.qvClub||"JUMP"; const hace=n=>toISO(new Date(now.getFullYear(),now.getMonth(),now.getDate()-n)); const m=mesKey(now);
+  const als=S.alumnos.filter(a=>a.activo!==false&&(a.horarios||[]).some(h=>clubH(a,h)===club));
+  const filas=als.map(a=>{ const r=riesgoDe(a); const Lc=r.L.filter(x=>x.club===club&&x.fija); const u4=Lc.filter(x=>x.f>=hace(28));
+    const v=u4.filter(x=>x.e==="vino").length, mal=u4.filter(x=>x.e==="falto"||x.e==="aviso").length, tot=v+mal; return {a,r,v,mal,tot,pct:tot?v/tot:null,ult8:Lc.slice(-8)}; });
+  const alerta=x=>x.r.mot.length&&!x.r.escrito;
+  filas.sort((x,y)=>(alerta(y)-alerta(x))||((x.pct??2)-(y.pct??2))||(y.r.racha-x.r.racha)||x.a.nombre.localeCompare(y.a.nombre));
+  const conDatos=filas.filter(x=>x.tot), vT=conDatos.reduce((s,x)=>s+x.v,0), tT=conDatos.reduce((s,x)=>s+x.tot,0), nAl=filas.filter(alerta).length;
+  const dot=e=>`<i class="qd ${e==="vino"?"v":e==="falto"?"f":e==="aviso"||e==="susp"?"g":"s"}"></i>`;
+  const dHace=f=>{ const n=Math.round((isoDate(hoyISO)-isoDate(f))/864e5); return n===0?"hoy":n===1?"ayer":`hace ${n} días`; };
+  const fila=x=>{ const {a,r}=x; const wa=waURL(a.tel,`Hola ${nombreCorto(a.nombre)}! ¿Cómo andás? Te extrañamos en las clases 🎾 ¿Está todo bien? Si necesitás cambiar el día o el horario, decime y lo vemos.`);
+    const hs=(a.horarios||[]).filter(h=>clubH(a,h)===club).map(h=>`${DIAS[h.dia]} ${h.hora}`).join(" · ");
+    const chips=[r.racha>=2?`<span class="tag t-bad" style="background:#b3261e;color:#fff">${r.racha} faltas seguidas</span>`:"",r.mot.includes("sinVenir")?'<span class="tag t-falta" style="background:var(--k-amb,#b86e00);color:#fff">2+ semanas sin venir</span>':"",r.mot.includes("debe")?`<span class="tag no">${esPaquete(a)?"Debe el paquete":"Debe"}</span>`:"",r.app?`<span class="tag" style="background:#3a5a8c;color:#fff">📱 ${esc(r.app)}</span>`:""].join("");
+    return `<div class="row${alerta(x)?" qv-alerta":""}" style="grid-template-columns:1fr"><div class="main" style="gap:5px">
+      <span style="display:flex;justify-content:space-between;gap:8px;align-items:center"><button style="background:none;border:0;text-align:left;padding:0;min-width:0" data-act="editA" data-id="${a.id}"><span class="name">${esc(a.nombre)}</span></button><span class="qv-pct num ${x.pct==null?"":x.pct>=.75?"ok":x.pct>=.5?"mid":"bad"}">${x.tot?`${x.v}/${x.tot}`:"—"}</span></span>
+      <span class="meta"><span>${esc(hs)}</span>${chips}</span>
+      <span class="qv-dots" title="Últimas clases (la más nueva a la derecha)">${x.ult8.map(y=>dot(y.e)).join("")||'<span class="small muted">Sin clases todavía</span>'}</span>
+      <span class="small">Última vez que vino: <b>${r.ult?`${fmtCorto(r.ult)} (${dHace(r.ult)})`:"—"}</b> · ${esPaquete(a)?esc(paqTxt(a)):pago(a,m)?`<span style="color:var(--ok)">Pagó ${mesSolo(m)}</span>`:montoMes(a,m)>0?`<span class="due">No pagó ${mesSolo(m)}</span>`:"Sin cuota este mes"}</span>
+      ${alerta(x)||r.escrito?`<div class="row-act" style="flex-wrap:wrap;margin-top:2px">${wa?`<a class="mini go" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:'<span class="small muted">Sin teléfono</span>'}${r.escrito?`<span class="small muted">Le escribiste el ${fechaDM(r.seg)}</span><button class="mini" data-act="yaEscribiNo" data-id="${a.id}">Deshacer</button>`:`<button class="mini" data-act="yaEscribi" data-id="${a.id}">Ya le escribí</button>`}</div>`:""}</div></div>`; };
+  return `<section class="sec" style="margin-top:4px">
+      <div class="clubs">${["JUMP","ESPACIO"].map(c=>`<button class="chip" data-act="qvClub" data-c="${c}" aria-pressed="${club===c}">${c==="ESPACIO"?"Espacio":"Jump"}</button>`).join("")}</div>
+      <p class="small muted" style="margin:0">${filas.length} alumnos en ${club==="ESPACIO"?"Espacio":"Jump"}${tT?` · vinieron a <b>${Math.round(vT/tT*100)}%</b> de sus clases en las últimas 4 semanas`:""}${nAl?` · <b class="due">${nAl} para escribirle${nAl===1?"":"s"}</b>`:""}. Arriba, los que más faltan.</p>
+      <p class="small muted" style="margin:0"><i class="qd v"></i> vino <i class="qd f"></i> faltó <i class="qd g"></i> avisó / suspendida <i class="qd s"></i> sin asistencia tomada · ${club==="JUMP"?"La toma Esteban.":"La tomás vos."}</p></section>
+    <section class="sec"><div class="list">${filas.map(fila).join("")||'<div class="empty">No hay alumnos en este club.</div>'}</div></section>`; }
 function rgRango(){ const [y,m]=RG.mes.split("-").map(Number); return [`${RG.mes}-01`,`${RG.mes}-${pad(new Date(y,m,0).getDate())}`]; }
 async function rgCargar(forzar){ if(!S.db) return; if(!RG.mes) RG.mes=mesKey(now); const key=RG.mes; if(!forzar&&RG.key===key) return; RG.key=key; RG.cargando=true; RG.err=false; const [d1,d2]=rgRango();
   try{ const [a,v]=await Promise.all([S.db.collection("asistencia").where("fecha",">=",d1).where("fecha","<=",d2).get(), S.db.collection("avisos").where("fecha",">=",d1).where("fecha","<=",d2).get()]);
@@ -1220,7 +1247,8 @@ function vAsistDia(){
   const extras=Object.keys(S.asMarcas).filter(k=>S.asMarcas[k]==="recuperando").map(k=>{const [id,hora]=k.split("|"); return {a:S.alumnos.find(x=>x.id===id),hora};}).filter(x=>x.a);
   return `
   <section class="sec" style="margin-top:4px">
-    <div class="clubs" ${S.modo==="profe"?"hidden":""}>${["ESPACIO","JUMP"].map(c=>`<button class="chip" data-act="asClub" data-c="${c}" aria-pressed="${S.asClub===c}">${c==="ESPACIO"?"Espacio":"Jump"}</button>`).join("")}</div>
+    <div class="clubs" ${S.modo==="profe"?"hidden":""}>${["ESPACIO","JUMP"].map(c=>`<button class="chip" data-act="asClub" data-c="${c}" aria-pressed="${S.asClub===c}">${c==="ESPACIO"?"Espacio":"Jump · Esteban"}</button>`).join("")}</div>
+    ${soloVerAsist()?`<div class="notice" style="margin:0;text-align:center">👀 <b>Jump la toma Esteban.</b> Acá solo la ves: quién vino, quién faltó y quién avisó.</div>`:""}
     <div class="sec-head"><button class="icon-btn" data-act="asDia" data-d="-1" aria-label="Día anterior">‹</button>
       <div style="text-align:center"><h2 class="disp" style="font-size:22px">${DIAS_LARGO[dow]} ${f.getDate()}</h2><span class="small muted">${f.toLocaleDateString("es-AR",{month:"long"})}${esHoy?" · hoy":""}</span></div>
       <button class="icon-btn" data-act="asDia" data-d="1" aria-label="Día siguiente">›</button></div>
@@ -1246,6 +1274,7 @@ function asistEstado(t){ const f=S.asFecha, h=t.hora; t={...t,al:t.al.filter(a=>
 function asistPendHTML(slots){ if(S.asFecha>hoyISO) return `<div class="as-pend fut">Día que todavía no llegó: ya ves quién avisó y quién viene a recuperar.</div>`;
   const ya=slots.filter(t=>S.asFecha<hoyISO||t.hora<=`${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`);
   const n=ya.reduce((s,t)=>s+asistEstado(t).pend,0);
+  if(soloVerAsist()) return n?`<div class="as-pend">Esteban todavía no marcó <b>${n}</b> ${n===1?"alumno":"alumnos"}</div>`:(ya.length?`<div class="as-pend ok">✓ Esteban tiene la asistencia al día</div>`:"");
   return n?`<div class="as-pend">Te falta${n===1?"":"n"} marcar <b>${n}</b> ${n===1?"alumno":"alumnos"}</div>`:(ya.length?`<div class="as-pend ok">✓ Asistencia al día</div>`:""); }
 function asistTurnoHTML(t){ const f=S.asFecha, h=t.hora; const E=asistEstado(t); t={...t,al:t.al.filter(a=>vaEn(a,t,f))}; const mk=a=>S.asMarcas[`${a.id}|${h}`];
   const okKey=`${f}|${t.club}|${h}`; const abierto=(S.asOpen||new Set()).has(okKey);
@@ -1542,6 +1571,7 @@ function render(){
   { const fa=$("#fabAs"); if(fa) fa.hidden=true; }
   $("#clubs").hidden=S.modo==="profe"||!["alumnos","agenda","recuperar","hoy"].includes(S.tab);
   $("#staffApp").dataset.tab=S.tab; // pc.css acomoda cada pestaña en la compu
+  $("#staffApp").classList.toggle("as-ver",soloVerAsist()); // Jump en Asistencia: Gabriel solo ve
   { const w=S.esOwner&&S.modo!=="profe"; $("#staffApp").classList.toggle("w",w); $("#staffApp").classList.toggle("w-home",w&&S.tab==="inicio");
     const wm=document.querySelector("#staffApp .wm"); if(wm) wm.textContent=w?({inicio:"Inicio",hoy:"Clases",asist:"Asistencia",alumnos:"Alumnos",recuperar:"Recuperar",dinero:"Mi plata",admin:"Administración",semana:"Agenda",captar:"Interesados",riesgo:"Se están yendo"})[S.tab]||"Clases de Pádel":"Clases de Pádel"; }
   let html="";
@@ -2138,6 +2168,7 @@ document.addEventListener("click",async e=>{
     // "Se están yendo": marcar que ya le escribió (vuelve a aparecer solo si falta de nuevo después)
     case "yaEscribi": if(A){ const prev=A.seguimiento||null; if(await safe(()=>colA().doc(A.id).set({seguimiento:{fecha:hoyISO}},{merge:true}))) toast(`${A.nombre}: listo, ya le escribiste`,()=>colA().doc(A.id).set({seguimiento:prev||firebase.firestore.FieldValue.delete()},{merge:true})); } break;
     case "yaEscribiNo": if(A) await safe(()=>colA().doc(A.id).set({seguimiento:firebase.firestore.FieldValue.delete()},{merge:true})); break;
+    case "qvClub": S.qvClub=b.dataset.c; render(); break;
     case "calMes": FA.calMes=b.dataset.m; { const h=FA.calHist||[]; const a=S.alumnos.find(x=>x.id===FA.last.id); if(a) pintarCal(a,h); } break;
     // Confirmar el pedido de primera clase: ocupa el lugar en el turno (como una prueba) y se le avisa a la persona.
     case "nvOk": { const uid=b.dataset.uid; b.disabled=true; const FV=firebase.firestore.FieldValue;
