@@ -1338,3 +1338,5 @@ html.v2.v2-staff #overlay .sheet:not(.fa2-sheet) .sec-head::after{display:none}
 .qv-pct{font-weight:800;font-size:15px;padding:2px 8px;border-radius:8px;background:#eef0ea;color:#5c6655;flex:none}
 .qv-pct.ok{background:#e3f1e8;color:#2f7a4d}.qv-pct.mid{background:#fbf0d9;color:#8a5a00}.qv-pct.bad{background:#fbe3df;color:#b3261e}
 .qv-alerta{box-shadow:inset 3px 0 0 #b3261e}
+/* Clases de Esteban en Espacio La 10 (grupo aparte) */
+.tag.ESPACIO_E,html.v2 #staffApp .tag.ESPACIO_E,html.v2.v2-staff #staffApp .tag.ESPACIO_E,html.v2.v2-staff #overlay .sheet:not(.fa2-sheet) .tag.ESPACIO_E{background:#E6E0F2!important;color:#4B2F7A!important}

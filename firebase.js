@@ -176,7 +176,7 @@ function publicarTurnos() {
     const t = {};
     // Incluye los turnos vacíos de la grilla (n: 0) para que los alumnos puedan recuperar ahí.
     // punta: turno vacío sin clase antes o después ese día (para recuperar, solo como último recurso).
-    turnosGrilla("").forEach(x => { t[`${x.club}|${x.dia}|${x.hora}`] = { n: x.al.length, nivel: x.nivel || "", ...(x.punta ? { punta: true } : {}) }; });
+    turnosGrilla("", true).forEach(x => { t[`${x.club}|${x.dia}|${x.hora}`] = { n: x.al.length, nivel: x.nivel || "", ...(x.punta ? { punta: true } : {}) }; });
     const j = JSON.stringify(t); if (j === ultTurnos) return; ultTurnos = j;
     fdb.doc("publico/turnos").set({ t, actualizado: firebase.firestore.FieldValue.serverTimestamp() }).catch(() => { ultTurnos = ""; });
   }, 1200);
@@ -205,7 +205,7 @@ async function iniciarStaff(perfil, u) {
     db.doc("finanzas/" + S.uid).onSnapshot(d => { if (fPend > 0) return; S.fin = [...((d.exists && d.data().movs) || [])]; vis(); }, () => {});
   }
   { const d = new Date(now); d.setDate(d.getDate() - 21);
-    db.collection("asistencia").where("fecha", ">=", toISO(d)).onSnapshot(snap => { S.asHist = {}; snap.docs.forEach(x => { const v = x.data(); if (v.club === "JUMP") S.asHist[v.fecha] = { ...(v.marcas || {}) }; }); vis(); }, () => {}); }
+    db.collection("asistencia").where("fecha", ">=", toISO(d)).onSnapshot(snap => { S.asHist = {}; snap.docs.forEach(x => { const v = x.data(); if (v.club === "JUMP" || v.club === "ESPACIO_E") S.asHist[v.fecha] = { ...(S.asHist[v.fecha] || {}), ...(v.marcas || {}) }; }); vis(); }, () => {}); }
   // Asistencia de las últimas 8 semanas (los dos clubes): para "Se están yendo" y el calendario de la ficha.
   { const d = new Date(now); d.setDate(d.getDate() - 62); let desde = toISO(d); if (desde < "2026-11-01") desde = "2026-11-01";
     db.collection("asistencia").where("fecha", ">=", desde).onSnapshot(snap => { S.as62 = {}; snap.docs.forEach(x => { const v = x.data(); S.as62[`${v.fecha}_${v.club}`] = v.marcas || {}; }); vis(); }, () => {}); }

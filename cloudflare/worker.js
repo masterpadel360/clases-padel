@@ -9,7 +9,7 @@ const API_KEY = "AIzaSyC6XHhioDKvqnA7PD5Pu5xGXgtdgkiQglM"; // clave pública de 
 const DUENO = "gabohuppi22@gmail.com";
 const DOMINIO = "clasespadel.app";
 const LINK = "https://masterpadel360.github.io/clases-padel/";
-const CLUB = { JUMP: "Jump", ESPACIO: "Espacio La 10" };
+const CLUB = { JUMP: "Jump", ESPACIO: "Espacio La 10", ESPACIO_E: "Espacio La 10" };
 const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 
 export default {
@@ -96,7 +96,7 @@ async function procesar(env) {
       const aus = lista.filter(v => v.tipo === "ausencia"), rec = lista.filter(v => v.tipo === "recupera");
       msg = { title: `${n}: ${lista.length} avisos`, body: [aus.length ? `no va ${aus.map(v => `${fechaTxt(v.fecha)} ${v.hora}`).join(", ")}` : "", rec.length ? `recupera ${rec.map(v => `${fechaTxt(v.fecha)} ${v.hora}`).join(", ")}` : ""].filter(Boolean).join(" · ") };
     }
-    const quienes = lista.some(v => v.club === "JUMP") ? [...staff, ...profes] : staff;
+    const quienes = lista.some(v => v.club === "JUMP" || v.club === "ESPACIO_E") ? [...staff, ...profes] : staff;
     for (const s of quienes) for (const t of s.data.tokens) await enviar(sa.project_id, token, t, { ...msg, tag: "aviso-" + lista[0].alumnoId });
   }
 }

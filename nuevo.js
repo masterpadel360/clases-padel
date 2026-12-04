@@ -7,7 +7,9 @@
    El cálculo del primer mes está igual en scripts/landing.mjs: si se cambia uno, cambiar el otro. */
 const NV = { u: null, d: null, info: {}, turnos: {}, cupos: {}, susp: {}, paso: null, club: null, nivel: null, sel: [], dia: null, enviando: false, saltarNotif: false };
 const NV_NIVELES = [["inicial", "Nunca jugué o juego hace poco"], ["octava", "Octava"], ["séptima", "Séptima"], ["sexta", "Sexta o más"]];
-const NV_CLUB = { JUMP: "Jump", ESPACIO: "Espacio La 10" };
+const NV_CLUB = { JUMP: "Jump", ESPACIO: "Espacio La 10", ESPACIO_E: "Espacio La 10" };
+// Para el que se anota, Espacio incluye los turnos de Esteban ahí (ESPACIO_E).
+const nvLugar = c => c === "ESPACIO_E" ? "ESPACIO" : c;
 const NV_MAX_RESERVAS = 2; // la primera y, si no pudo ir, otra más
 const nvPad = n => String(n).padStart(2, "0");
 const nvISO = d => `${d.getFullYear()}-${nvPad(d.getMonth() + 1)}-${nvPad(d.getDate())}`;
@@ -137,7 +139,7 @@ function nvOpciones(club) {
     const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + i); const f = nvISO(d), dow = d.getDay();
     if (dow === 0 || dow === 6) continue;
     Object.entries(NV.turnos).forEach(([k, t]) => {
-      const [c, dia, hora] = k.split("|"); if (c !== club || Number(dia) !== dow) return;
+      const [c, dia, hora] = k.split("|"); if (nvLugar(c) !== club || Number(dia) !== dow) return;
       if (t.punta || !nvNivelOk(t.nivel, nivel) || nvIni(f, hora) < desde) return;
       if (NV.susp[`${c}|${f}|${hora}`] || NV.susp[`${c}|${f}|*`]) return;
       const cp = NV.cupos[`${c}_${f}_${hora.replace(":", "")}`] || {};
@@ -189,12 +191,12 @@ function nvPregunta() {
 /* ---- Sigue: elegir horario fijo y ver lo que paga ---- */
 function nvFijos(club) {
   const v = NV.d || {}, cupo = Number(NV.info.cupo) || 4, out = [];
-  Object.entries(NV.turnos).forEach(([k, t]) => { const [c, dia, hora] = k.split("|"); if (c !== club || t.punta || (t.n || 0) >= cupo || !nvNivelOk(t.nivel, v.nivel)) return; out.push({ club: c, dia: Number(dia), hora, nivel: t.nivel || "", libres: cupo - (t.n || 0) }); });
+  Object.entries(NV.turnos).forEach(([k, t]) => { const [c, dia, hora] = k.split("|"); if (nvLugar(c) !== club || t.punta || (t.n || 0) >= cupo || !nvNivelOk(t.nivel, v.nivel)) return; out.push({ club: c, dia: Number(dia), hora, nivel: t.nivel || "", libres: cupo - (t.n || 0) }); });
   return out.sort((x, y) => x.dia - y.dia || x.hora.localeCompare(y.hora));
 }
 function nvFijo() {
-  const v = NV.d; const club = NV.club || (v.reserva && v.reserva.club) || "JUMP";
-  const ops = nvFijos(club); const sel = NV.sel.filter(s => s.club === club);
+  const v = NV.d; const club = nvLugar(NV.club || (v.reserva && v.reserva.club) || "JUMP");
+  const ops = nvFijos(club); const sel = NV.sel.filter(s => nvLugar(s.club) === club);
   const plan = sel.length ? planNuevo({ horarios: sel, primera: v.reserva && v.reserva.fecha, precio: nvPrecio(), promo: nvPromo(), hoy: nvISO(new Date()) }) : null;
   return `<section class="nv-box"><span class="nv-k">¡Genial!</span><h1 class="nv-h">Elegí tu horario fijo</h1>
     <p class="nv-p">Podés elegir uno o más días por semana.</p>
@@ -285,7 +287,7 @@ document.addEventListener("click", async e => {
     if (i >= 0) NV.sel.splice(i, 1); else NV.sel.push({ dia: d, hora: h, club: c, nivel: b.dataset.n || "" }); nvPintar(); return; }
   if (a === "volverPregunta") { try { await nvGuardar({ respuesta: firebase.firestore.FieldValue.delete() }); } catch (x) {} return; }
   if (a === "confirmarFijo") {
-    const club = NV.club || (NV.d.reserva && NV.d.reserva.club); const sel = NV.sel.filter(s => s.club === club); if (!sel.length) return;
+    const club = NV.club || (NV.d.reserva && NV.d.reserva.club); const sel = NV.sel.filter(s => nvLugar(s.club) === club); if (!sel.length) return;
     b.disabled = true; b.textContent = "Un segundo…";
     try { await nvGuardar({ estado: "sigue", respuesta: "sigue", horarios: sel }); avisarAlInstanteNv(); }
     catch (x) { console.error(x); b.disabled = false; b.textContent = "Confirmar y pasar a pagar"; if (err()) err().textContent = "No se pudo guardar. Probá de nuevo."; } return;

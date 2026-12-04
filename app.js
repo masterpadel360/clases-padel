@@ -123,12 +123,27 @@ function montoMes(a,m=S.mes){ if(esPaquete(a)) return paqCompras(a).filter(c=>c.
 function cobradoDe(a,m=S.mes){ if(esPaquete(a)) return montoMes(a,m); const p=a.pagos[m]; const aj=ajusteDe(a,m); return aj!==null?aj:(p.monto||cuotaMes(a,m)); }
 function horarioTxt(a){ const dos=clubsDe(a).size>1; return (a.horarios||[]).map(h=>`${DIAS[h.dia]} ${h.hora}${dos?` (${CLUB_LBL[clubH(a,h)]})`:""}`).join(" · ") || "Sin horario"; }
 
-/* ---------- Clubes: cada horario tiene su club (hay alumnos que van a los dos) ---------- */
-const CLUB_LBL={JUMP:"Jump",ESPACIO:"Espacio"};
+/* ---------- Clubes: cada horario tiene su club (hay alumnos que van a los dos) ----------
+   Tres grupos: JUMP (lo da Esteban), ESPACIO (lo da Gabriel) y ESPACIO_E (clases de Esteban en Espacio La 10,
+   por ejemplo los jueves; puede haber clase de los dos a la misma hora, en canchas distintas).
+   ESPACIO_E es el mismo lugar que ESPACIO: para el alumno es "Espacio La 10" y puede recuperar en los dos. */
+const CLUBES=["JUMP","ESPACIO","ESPACIO_E"];
+const CLUB_LBL={JUMP:"Jump",ESPACIO:"Espacio",ESPACIO_E:"Espacio · Esteban"};
+const CLUB_LARGO={JUMP:"Jump",ESPACIO:"Espacio La 10",ESPACIO_E:"Espacio La 10 (Esteban)"};
+const CLUB_TAG={JUMP:"JUMP",ESPACIO:"ESPACIO",ESPACIO_E:"ESP · ESTEBAN"};
+const lugarDe=c=>c==="ESPACIO_E"?"ESPACIO":c;          // lugar físico
+const deEsteban=c=>c==="JUMP"||c==="ESPACIO_E";         // los turnos que da el profe
 function clubH(a,h){ return (h&&h.club)||a.club||"JUMP"; }
 function clubsDe(a){ const s=new Set((a.horarios||[]).map(h=>clubH(a,h))); if(!s.size&&a.club) s.add(a.club); return s; }
-function enClub(a,club){ return !club||clubsDe(a).has(club); }
-function tagsClub(a){ return [...clubsDe(a)].map(c=>`<span class="tag ${c}">${c}</span>`).join(""); }
+// En modo profe (Esteban) "su club" son todos los suyos: Jump y Espacio · Esteban.
+function enClub(a,club){ if(!club) return S.modo==="profe"?[...clubsDe(a)].some(deEsteban):true; const cs=clubsDe(a); return club==="ESPACIO"?(cs.has("ESPACIO")||cs.has("ESPACIO_E")):cs.has(club); }
+function tagsClub(a){ return [...clubsDe(a)].map(c=>`<span class="tag ${c}">${CLUB_TAG[c]||c}</span>`).join(""); }
+// ¿Alguien tiene horario en ese club? ("Espacio · Esteban" aparece en filtros recién cuando hay alumnos ahí)
+const hayClub=c=>S.alumnos.some(a=>a.activo!==false&&(a.horarios||[]).some(h=>clubH(a,h)===c));
+// Clubes que se muestran en filtros y listas (el de Esteban en Espacio solo si se usa).
+const clubesVis=()=>CLUBES.filter(c=>c!=="ESPACIO_E"||hayClub(c));
+// Dónde puede recuperar (y sumar clases extra): sus clubes, y si entrena en Espacio, también en los turnos de Esteban ahí (y al revés).
+function lugaresDe(a){ const s=new Set(clubsDe(a)); if(s.has("ESPACIO")||s.has("ESPACIO_E")){ s.add("ESPACIO"); s.add("ESPACIO_E"); } return s; }
 // Parte de la cuota que corresponde a un club (para los que van a los dos, según sus horarios).
 function montoClub(a,club,m=S.mes){ const hs=a.horarios||[]; if(!hs.length) return a.club===club?montoMes(a,m):0; return montoMes(a,m)*hs.filter(h=>clubH(a,h)===club).length/hs.length; }
 
@@ -179,10 +194,11 @@ function recCambio(a,delta,fecha=hoyISO,quitarDe=null,manual=false){
 }
 
 /* ---------- Turnos y lugares libres ---------- */
-function turnos(club){
+function turnos(club,todos=false){
   const map={};
   S.alumnos.filter(a=>a.activo!==false).forEach(a=>(a.horarios||[]).forEach(h=>{
     const c=clubH(a,h); if(club&&c!==club) return;
+    if(!club&&!todos&&S.modo==="profe"&&!deEsteban(c)) return; // Esteban ve solo sus turnos (Jump y Espacio · Esteban)
     const k=`${c}|${h.dia}|${h.hora}`; const t=map[k]||(map[k]={club:c,dia:h.dia,hora:h.hora,nivel:"",al:[]});
     t.al.push(a); if(h.nivel) t.nivel=h.nivel;
   }));
@@ -194,8 +210,8 @@ function turnos(club){
 // así que para recuperar se ofrece solo como último recurso (si al alumno no le queda otro lugar de su nivel antes de que se le venza).
 // Un turno vacío entre dos turnos con gente se ofrece normal, a cualquier categoría.
 const GRILLA={clubes:["JUMP"],dias:[1,2,3,4,5],horas:["16:30","17:30","18:30","19:30","20:30","21:30"]};
-function turnosGrilla(club){
-  const ts=turnos(club); const ya=new Set(ts.map(t=>`${t.club}|${t.dia}|${t.hora}`));
+function turnosGrilla(club,todos=false){
+  const ts=turnos(club,todos); const ya=new Set(ts.map(t=>`${t.club}|${t.dia}|${t.hora}`));
   GRILLA.clubes.filter(c=>!club||c===club).forEach(c=>GRILLA.dias.forEach(d=>GRILLA.horas.forEach(h=>{
     if(!ya.has(`${c}|${d}|${h}`)) ts.push({club:c,dia:d,hora:h,nivel:"",al:[],vacio:true}); })));
   ts.forEach(t=>{ if(t.al.length) return; const conGente=ts.filter(x=>x.club===t.club&&x.dia===t.dia&&x.al.length);
@@ -232,20 +248,20 @@ function elegirCat(b){ const box=b.closest(".cat-pick"); const inp=box&&document
 /* Esteban (vista de profe): toca el nombre de un alumno de Jump en la agenda y le cambia la categoría.
    No ve lo que paga ni nada más de la ficha, y no cambia horarios (eso lo maneja Gabriel). Cada cambio le llega a Gabriel. */
 function openCatAlumno(a){
-  const hs=(a.horarios||[]).filter(h=>clubH(a,h)==="JUMP").slice().sort((x,y)=>((x.dia+6)%7)-((y.dia+6)%7)||String(x.hora).localeCompare(String(y.hora)));
+  const hs=(a.horarios||[]).filter(h=>deEsteban(clubH(a,h))).slice().sort((x,y)=>((x.dia+6)%7)-((y.dia+6)%7)||String(x.hora).localeCompare(String(y.hora)));
   openSheet(`<div class="fa2 fa2-cat">
-    <header class="fa2-hd fa2-hd-mini"><div class="fa2-who"><span class="fa2-ava">${esc(iniciales(a.nombre))}</span><div class="fa2-who-m"><span class="fa2-sub">Alumno de Jump</span><h2 class="fa2-nm">${esc(a.nombre)}</h2></div><button type="button" class="fa2-x" data-act="close" aria-label="Cerrar">${fi("x")}</button></div></header>
+    <header class="fa2-hd fa2-hd-mini"><div class="fa2-who"><span class="fa2-ava">${esc(iniciales(a.nombre))}</span><div class="fa2-who-m"><span class="fa2-sub">Alumno de ${[...clubsDe(a)].filter(deEsteban).map(c=>CLUB_LBL[c]).join(" y ")||"Jump"}</span><h2 class="fa2-nm">${esc(a.nombre)}</h2></div><button type="button" class="fa2-x" data-act="close" aria-label="Cerrar">${fi("x")}</button></div></header>
     <div class="fa2-body">
       <h3 class="fa2-sh">Categoría</h3><div class="fa2-card">${catPicker("cAl",a.categoria)}</div>
       <p class="fa2-hint">${fi("info")}<span>Lo que cambies le llega a Gabriel. El alumno no ve su categoría.</span></p>
-      ${hs.length?`<h3 class="fa2-sh">Sus horarios en Jump</h3><div class="fa2-card fa2-ls">${hs.map(h=>`<div class="fa2-li"><span class="fa2-ic">${fi("cal")}</span><span class="fa2-m"><b class="num">${DIAS_LARGO[h.dia]} · ${esc(h.hora)}</b></span></div>`).join("")}</div>`:""}
+      ${hs.length?`<h3 class="fa2-sh">Sus horarios con vos</h3><div class="fa2-card fa2-ls">${hs.map(h=>`<div class="fa2-li"><span class="fa2-ic">${fi("cal")}</span><span class="fa2-m"><b class="num">${DIAS_LARGO[h.dia]} · ${esc(h.hora)}</b><small>${CLUB_LBL[clubH(a,h)]}</small></span></div>`).join("")}</div>`:""}
       <p class="fa2-hint">${fi("info")}<span>Si quiere cambiar de horario, que le escriba a Gabriel.</span></p>
     </div>
     <footer class="fa2-foot"><div class="fa2-btns"><button type="button" class="fa2-cancel" data-act="close">Cancelar</button><button type="button" class="fa2-save" data-act="catAlOk" data-id="${a.id}">Guardar</button></div></footer>
   </div>`,null,"fa2-sheet fa2-mini");
 }
 async function guardarCatAlumno(a){
-  if(S.modo==="profe"&&!clubsDe(a).has("JUMP")){ toast("Solo podés cambiar alumnos de Jump"); return; }
+  if(S.modo==="profe"&&![...clubsDe(a)].some(deEsteban)){ toast("Solo podés cambiar alumnos de tus turnos"); return; }
   const val=($("#cAl").value||"").trim(); const cambios=[]; const data={};
   if(catNorm(val)!==catNorm(a.categoria)){ data.categoria=val; cambios.push(`categoría ${capCat(a.categoria)} → ${capCat(val)}`); }
   const hs=(a.horarios||[]).map(h=>({...h}));
@@ -265,10 +281,10 @@ async function guardarCatAlumno(a){
     if(!S.esOwner) avisarDueno(`${nomProfe()} cambió a ${a.nombre}`,`${cambios.join(" · ").replace(/^./,c=>c.toUpperCase())}${data.horarios?" (desde hoy). Revisá la cuota si cambia la cantidad de clases del mes.":"."}`); }
 }
 /* Horarios con alumnos fijos que todavía no tienen categoría (Esteban ve solo los de Jump). */
-function turnosSinCat(){ return turnos("").filter(t=>t.al.length&&!nivelesDe(t.nivel).length&&(S.modo!=="profe"||t.club==="JUMP")).sort((x,y)=>(x.club.localeCompare(y.club))||((x.dia||7)-(y.dia||7))||x.hora.localeCompare(y.hora)); }
+function turnosSinCat(){ return turnos("").filter(t=>t.al.length&&!nivelesDe(t.nivel).length&&(S.modo!=="profe"||deEsteban(t.club))).sort((x,y)=>(x.club.localeCompare(y.club))||((x.dia||7)-(y.dia||7))||x.hora.localeCompare(y.hora)); }
 function openTurnosSinCat(){ const l=turnosSinCat();
   openSheet(`<div style="display:grid;gap:4px"><span class="flabel">Recuperaciones</span><h2 class="disp">Horarios sin categoría${l.length?` · ${l.length}`:""}</h2><span class="small muted">${l.length?"Tocá cada horario y marcá una o varias categorías (por ejemplo Sexta + Séptima). Ahí van a poder recuperar solo los de esas categorías.":"🎉 Todos los horarios tienen categoría."}</span></div>
-    ${l.length?`<div class="list">${l.map(t=>`<button class="row" style="width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left" data-act="turnoCatL" data-club="${t.club}" data-dia="${t.dia}" data-hora="${t.hora}"><span class="main"><span class="name">${DIAS_LARGO[t.dia]} ${t.hora}</span><span class="meta"><span class="tag ${t.club}">${t.club==="ESPACIO"?"Espacio":"Jump"}</span><span>${esc(t.al.map(a=>nombreCorto(a.nombre)).join(", "))}</span></span></span><span class="mini">Poner</span></button>`).join("")}</div>`:""}
+    ${l.length?`<div class="list">${l.map(t=>`<button class="row" style="width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left" data-act="turnoCatL" data-club="${t.club}" data-dia="${t.dia}" data-hora="${t.hora}"><span class="main"><span class="name">${DIAS_LARGO[t.dia]} ${t.hora}</span><span class="meta"><span class="tag ${t.club}">${CLUB_LBL[t.club]||t.club}</span><span>${esc(t.al.map(a=>nombreCorto(a.nombre)).join(", "))}</span></span></span><span class="mini">Poner</span></button>`).join("")}</div>`:""}
     <div style="display:flex;justify-content:flex-end"><button class="mini" data-act="close">Listo</button></div>`,openTurnosSinCat);
 }
 /* Alumnos con datos sin completar (solo Gabriel): qué le falta a cada uno, para terminar de cargarlo. */
@@ -292,14 +308,14 @@ async function ponerCatInc(a,val){ a.categoria=val; openIncompletos();
   if(ok) toast(`${a.nombre}: ${capCat(val)}`); else { a.categoria=""; openIncompletos(); } }
 /* Alumnos sin categoría: aviso en "Para resolver" y lista para ponérsela tocando (se guarda al instante). */
 const sinCat=a=>!String(a.categoria||"").trim();
-function sinCatLista(){ return activos().filter(a=>sinCat(a)&&(S.modo!=="profe"||clubsDe(a).has("JUMP"))).sort((x,y)=>(x.nombre||"").localeCompare(y.nombre||"")); }
+function sinCatLista(){ return activos().filter(a=>sinCat(a)&&(S.modo!=="profe"||[...clubsDe(a)].some(deEsteban))).sort((x,y)=>(x.nombre||"").localeCompare(y.nombre||"")); }
 function openSinCat(){ const l=sinCatLista();
   openSheet(`<div style="display:grid;gap:4px"><span class="flabel">Categoría</span><h2 class="disp">Sin categoría${l.length?` · ${l.length}`:""}</h2><span class="small muted">${l.length?"Tocá la categoría de cada uno y se guarda sola. El alumno no la ve.":"🎉 Todos los alumnos tienen categoría."}</span></div>
     ${l.length?`<div class="list">${l.map(a=>`<div class="row" style="grid-template-columns:1fr;gap:8px;padding:12px 14px"><span class="main"><span class="name">${esc(a.nombre)}</span><span class="meta">${tagsClub(a)}<span>${esc(horarioTxt(a))}</span></span></span><div style="display:flex;gap:6px;flex-wrap:wrap">${CATS_AL.map(c=>`<button type="button" class="chip" data-act="sinCatOk" data-id="${a.id}" data-v="${c.toLowerCase()}" style="text-transform:none;letter-spacing:0;font-size:13px;padding:7px 12px">${c}</button>`).join("")}</div></div>`).join("")}</div>`:""}
     <div style="display:flex;justify-content:flex-end"><button class="mini" data-act="close">Listo</button></div>`,openSinCat);
 }
 async function ponerSinCat(a,val){
-  if(S.modo==="profe"&&!clubsDe(a).has("JUMP")){ toast("Solo podés cambiar alumnos de Jump"); return; }
+  if(S.modo==="profe"&&![...clubsDe(a)].some(deEsteban)){ toast("Solo podés cambiar alumnos de tus turnos"); return; }
   a.categoria=val; openSinCat();
   const ok=await safe(()=>colA().doc(a.id).update({categoria:val}));
   if(ok){ toast(`${a.nombre}: ${capCat(val)}`); if(!S.esOwner) avisarDueno(`${nomProfe()} cambió a ${a.nombre}`,`Categoría: ${capCat(val)}.`); } else { a.categoria=""; openSinCat(); }
@@ -308,7 +324,7 @@ async function ponerSinCat(a,val){
 function catsDe(a){ const set=new Set(nivelesDe(a.categoria)); if(!set.size) (a.horarios||[]).forEach(h=>nivelesDe(h.nivel).forEach(c=>set.add(c))); return set; }
 function ordenSemana(t){ const hoyD=now.getDay()||7; return (((t.dia||7)-hoyD+7)%7)*10000+Number(String(t.hora).replace(":","")); }
 function opcionesRecupera(a,max=3){
-  const mios=new Set((a.horarios||[]).map(h=>`${clubH(a,h)}|${h.dia}|${h.hora}`)); const cats=catsDe(a); const cl=clubsDe(a);
+  const mios=new Set((a.horarios||[]).map(h=>`${clubH(a,h)}|${h.dia}|${h.hora}`)); const cats=catsDe(a); const cl=lugaresDe(a);
   const todas=turnosGrilla("").filter(t=>cl.has(t.club) && t.al.length<CUPO && !mios.has(`${t.club}|${t.dia}|${t.hora}`) && (cats.size&&t.al.length ? nivelCoincide(t.nivel,cats) : true))
     .sort((x,y)=>ordenSemana(x)-ordenSemana(y));
   // Las puntas vacías solo si no hay ningún otro lugar.
@@ -403,7 +419,7 @@ const PADDLE_SVG = `<svg class="paddle" viewBox="0 0 200 260" aria-hidden="true"
 const COURT_SVG = `<span class="hero-glow" aria-hidden="true"></span>`;
 /* ---------- Hoy: la clase de ahora, el resto del día y lo que hay que resolver ---------- */
 const sumMin=(h,m)=>{ const [a,b]=h.split(":").map(Number); const x=a*60+b+m; return `${pad(Math.floor(x/60))}:${pad(x%60)}`; };
-const clubN=c=>c==="ESPACIO"?"Espacio":"Jump";
+const clubN=c=>CLUB_LBL[c]||c;
 function estHoy(t){ const f=hoyISO, h=t.hora; const al=t.al.filter(a=>vaEn(a,t,f));
   const aus=al.filter(a=>avisoApp(a.id,f,h,"ausencia")&&!vuelveApp(a.id,f,h));
   const recs=S.avisos.filter(v=>v.tipo==="recupera"&&v.club===t.club&&v.fecha===f&&v.hora===h&&!vuelveApp(v.alumnoId,f,h)).map(v=>S.alumnos.find(x=>x.id===v.alumnoId)).filter(Boolean);
@@ -420,7 +436,7 @@ function vHoy(){
 /* ---------- Pendientes de Gabriel (arriba de Hoy): lo que hay que hacer, y se va solo cuando está hecho ---------- */
 function pendDuenoHTML(){ const it=[]; const mAct=mesKey(now); escucharAsMes(mAct); const hhmm=`${pad(now.getHours())}:${pad(now.getMinutes())}`;
   const item=(color,txt,btn)=>it.push(`<div class="pd-i"><i style="background:${color}"></i><span>${txt}</span>${btn||""}</div>`);
-  const clubN=c=>c==="ESPACIO"?"Espacio":"Jump";
+  const clubN=c=>CLUB_LBL[c]||c;
   // 0) Pedidos para sumar un día
   (S.solic||[]).filter(x=>x.estado==="pendiente").forEach(x=>{ const a=S.alumnos.find(y=>y.id===x.alumnoId); if(!a) return;
     item("#13834f",`<b>${esc(nombreCorto(a.nombre))}</b> quiere sumar los <b>${DIAS_LARGO[x.dia].toLowerCase()} ${x.hora}</b> · ${clubN(x.club)}`,`<button class="mini go" data-act="solVer" data-id="${x.id}">Ver</button>`); });
@@ -514,7 +530,7 @@ function vSemana(){
   const arriba=`
   <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 8px">${fija?`<b class="small">Grilla fija (sin avisos)</b>`:`<span style="display:flex;align-items:center;gap:4px"><button class="mini" data-act="semOff" data-d="-1" aria-label="Semana anterior">‹</button><b class="small" style="min-width:118px;text-align:center">${(S.semOff||0)===0?"Esta semana":(S.semOff===1?"Semana que viene":"Semana")} · ${dm(lun)} al ${dm(vie)}</b><button class="mini" data-act="semOff" data-d="1" aria-label="Semana siguiente">›</button></span>`}<span style="display:flex;gap:12px;align-items:center"><button class="linkish" data-pl-abrir="${cl||""}" style="font-size:12.5px">▦ Planilla</button><button class="linkish" data-act="semFija" style="font-size:12.5px">${fija?"Ver por fecha ›":"‹ Grilla fija"}</button></span></div>
   ${semana?"":`<div class="w-seg sem-dias">${dias.map(x=>`<button data-act="semDia" data-d="${x}" aria-pressed="${x===d}"><b>${DIAS[x]}${fija?"":` ${dm(fD(x))}`}</b><small>${n(x)} turno${n(x)===1?"":"s"}</small></button>`).join("")}</div>`}
-  <div class="${semana?"sem-barra":""}"><div class="w-seg">${[["","Todos"],["JUMP","Jump"],["ESPACIO","Espacio"]].map(([v,l])=>`<button data-act="semClub" data-v="${v}" aria-pressed="${cl===v}">${l}</button>`).join("")}</div>
+  <div class="${semana?"sem-barra":""}"><div class="w-seg">${[["","Todos"],...CLUBES.filter(c=>c!=="ESPACIO_E"||hayClub(c)).map(c=>[c,CLUB_LBL[c]])].map(([v,l])=>`<button data-act="semClub" data-v="${v}" aria-pressed="${cl===v}">${l}</button>`).join("")}</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 8px"><button class="mini lluvia-btn" data-act="suspender" data-f="${fBtn}">⛔ Suspender clases (feriado, etc.)</button><button class="mini lluvia-btn" data-act="lluvia" data-f="${fBtn}">🌧 Por lluvia</button></div></div>`;
   if(semana){
     const cols=dias.map(x=>{ const fx=semFecha(x), tx=tsDe(x), tt=totF(tx,fx), hoyCol=!fija&&fx===hoyISO||fija&&x===now.getDay();
@@ -573,10 +589,10 @@ function vInicioG(){
     <div class="w-res-ant"><span>${mesSolo(m).replace(/^./,c=>c.toUpperCase())}: <b>${pct}%</b> cobrado</span><span>${mesSolo(mesAnt(m)).replace(/^./,c=>c.toUpperCase())}: ${nAlA} alumnos · cobraste <b class="num">${money(A.cob)}</b></span></div>
   </section>
   <section class="w-card"><div class="w-card-h"><b>Clases de hoy</b><button data-act="tab" data-t="semana">Agenda ›</button></div>
-    <div class="w-seg">${[["","Todas",nT("")],["JUMP","Jump",nT("JUMP")],["ESPACIO","Espacio",nT("ESPACIO")]].map(([v,l,n])=>`<button data-act="hoyClub" data-v="${v}" aria-pressed="${hc===v}">${l}${n?` · ${n}`:""}</button>`).join("")}</div>
+    <div class="w-seg">${[["","Todas",nT("")],...CLUBES.filter(c=>c!=="ESPACIO_E"||nT(c)).map(c=>[c,CLUB_LBL[c],nT(c)])].map(([v,l,n])=>`<button data-act="hoyClub" data-v="${v}" aria-pressed="${hc===v}">${l}${n?` · ${n}`:""}</button>`).join("")}</div>
     ${filas||`<p class="w-empty">Hoy no hay clases${hc?` en ${clubN(hc)}`:""}.</p>`}
   </section>
-  ${[["JUMP","Jump"],["ESPACIO","Espacio La 10"]].map(([c,l])=>{ const g2=libresPorCat(c); const n=g2.reduce((t,g)=>t+g.n,0);
+  ${CLUBES.filter(c=>c!=="ESPACIO_E"||hayClub(c)).map(c=>[c,CLUB_LARGO[c]]).map(([c,l])=>{ const g2=libresPorCat(c); const n=g2.reduce((t,g)=>t+g.n,0);
     return `<section class="w-card"><div class="w-card-h"><b>Lugares libres · ${l}${n?` <span class="w-lib-n">${n}</span>`:""}</b>${n?`<button data-act="libresClub" data-c="${c}">Mandar ›</button>`:""}</div>
     ${g2.length?g2.map(g=>`<div class="w-lib"><b>${esc(capCat(g.nombre))}</b><div>${g.ts.map(t=>`<span>${DIAS[t.dia]} ${t.hora} · <i>${CUPO-t.al.length} lugar${CUPO-t.al.length===1?"":"es"}</i></span>`).join("")}</div></div>`).join(""):`<p class="w-empty">${l}: todos los turnos completos.</p>`}</section>`; }).join("")}
   ${pendDuenoHTML()}
@@ -761,14 +777,14 @@ function libresPorCat(club){ const g={};
 function libresHoyHTML(){ const gs=libresPorCat(S.club); const n=gs.reduce((s,g)=>s+g.n,0); if(!n) return "";
   return `<button class="row lib-card" data-act="libres" style="width:100%;text-align:left;margin-top:14px"><span class="main"><span class="name">Lugares libres para ofrecer</span><span class="meta">${gs.slice(0,4).map(g=>`<span class="tag">${esc(capCat(g.nombre))} · ${g.n}</span>`).join("")}${gs.length>4?`<span>+${gs.length-4} más</span>`:""}</span></span><span class="lib-n"><b class="num free">${n}</b><small>ver ›</small></span></button>`; }
 const LIB={club:""};
-function msgLibres(g){ const cl=c=>c==="ESPACIO"?"Espacio La 10":"Jump";
+function msgLibres(g){ const cl=c=>CLUB_LARGO[lugarDe(c)]||c;
   return `Hola! Te paso los horarios con lugar para ${g.nombre?`nivel ${g.nombre}`:"clases"}:\n${g.ts.map(t=>`• ${DIAS_LARGO[t.dia]} ${t.hora} en ${cl(t.club)}${CUPO-t.al.length===1?" (queda 1 lugar)":""}`).join("\n")}\n\nSon grupos de hasta ${CUPO}. ¿Cuál te queda mejor?`; }
 function openLibres(){ const gs=libresPorCat(LIB.club); const n=gs.reduce((s,g)=>s+g.n,0);
   openSheet(`<div style="display:grid;gap:12px">
     <div style="display:grid;gap:4px"><span class="flabel">Para gente que quiere empezar</span><h2 class="disp">Lugares libres</h2><span class="small muted">${(()=>{ const nt=gs.reduce((s,g)=>s+g.ts.length,0); return `${n} lugar${n===1?"":"es"} en ${nt} turno${nt===1?"":"s"}.`; })()} Tocá <b>Copiar</b> o <b>WhatsApp</b> en una categoría y se lo mandás tal cual.</span></div>
-    <div class="seg" style="grid-template-columns:repeat(3,1fr);margin:0">${[["","Todos"],["JUMP","Jump"],["ESPACIO","Espacio"]].map(([v,l])=>`<button type="button" class="seg-b" data-act="libClub" data-v="${v}" aria-pressed="${LIB.club===v}">${l}</button>`).join("")}</div>
+    <div class="seg" style="grid-template-columns:repeat(${clubesVis().length+1},1fr);margin:0">${[["","Todos"],...clubesVis().map(c=>[c,CLUB_LBL[c]])].map(([v,l])=>`<button type="button" class="seg-b" data-act="libClub" data-v="${v}" aria-pressed="${LIB.club===v}">${l}</button>`).join("")}</div>
     ${gs.length?gs.map(g=>{ const txt=msgLibres(g); return `<div class="list lib-cat"><div class="lib-h"><b>${esc(capCat(g.nombre))}</b><span class="small muted num">${g.n} lugar${g.n===1?"":"es"}</span></div>
-      <div class="lib-ts">${g.ts.map(t=>`<span class="pill"><b>${DIAS[t.dia]} ${t.hora}</b>${LIB.club?"":` <span class="tag ${t.club}">${t.club==="ESPACIO"?"ESP":"JUMP"}</span>`} <b class="free">${CUPO-t.al.length}</b></span>`).join("")}</div>
+      <div class="lib-ts">${g.ts.map(t=>`<span class="pill"><b>${DIAS[t.dia]} ${t.hora}</b>${LIB.club?"":` <span class="tag ${t.club}">${CLUB_TAG[t.club]||t.club}</span>`} <b class="free">${CUPO-t.al.length}</b></span>`).join("")}</div>
       <div class="lib-acc"><button class="mini" data-act="copy" data-text="${esc(txt)}">Copiar</button><a class="mini go" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp →</a></div></div>`; }).join(""):`<div class="empty">Todos los turnos están completos.</div>`}
     <div class="btns"><span></span><button class="btn sec2" data-act="close">Listo</button></div></div>`); }
 function openRecAdd(q=""){
@@ -814,7 +830,9 @@ const gcAb=new Set(); document.addEventListener("toggle",e=>{ const k=e.target&&
 const CANCHAS=[["JUMP","Jump","Gonza"],["ESPACIO","Espacio La 10",""]];
 function canchaDe(club){ const g=S.cancha||{}; const c=(g.clubes||{})[club]||(club==="JUMP"&&g.precioLuz!==undefined?{precioLuz:g.precioLuz,precioSinLuz:g.precioSinLuz,luzDesde:g.luzDesde,nombre:g.nombre,ajustes:g.dias,pagos:g.pagos}:{});
   const def=CANCHAS.find(x=>x[0]===club); return {club,lugar:def[1],nombre:c.nombre!==undefined?c.nombre:def[2],luz:Number(c.precioLuz)||0,sin:Number(c.precioSinLuz)||0,desde:c.luzDesde||"18:30",aj:c.ajustes||{},pagos:c.pagos||{}}; }
-function usoAuto(club,f,desde){ const mk=((S.asMes||{})[`${club}|${f}`])||null; if(!mk) return {luz:0,sin:0,horas:[]};
+// La cancha de Espacio suma también las clases de Esteban ahí (pueden ser a la misma hora: son dos canchas).
+function usoAuto(club,f,desde){ if(club==="ESPACIO"){ const a=usoAuto1("ESPACIO",f,desde), b=usoAuto1("ESPACIO_E",f,desde); return {luz:a.luz+b.luz,sin:a.sin+b.sin,horas:[...a.horas,...b.horas].sort()}; } return usoAuto1(club,f,desde); }
+function usoAuto1(club,f,desde){ const mk=((S.asMes||{})[`${club}|${f}`])||null; if(!mk) return {luz:0,sin:0,horas:[]};
   const hs=new Set(); Object.keys(mk).forEach(k=>{ if(mk[k]&&mk[k]!=="lluvia") hs.add(k.split("|")[1]); });
   const horas=[...hs].sort(); return {luz:horas.filter(h=>h>=desde).length,sin:horas.filter(h=>h<desde).length,horas}; }
 function usoDia(C,f){ const a=C.aj[f]; if(a) return {luz:Number(a.luz)||0,sin:Number(a.sin)||0,manual:true}; const u=usoAuto(C.club,f,C.desde); return {...u,manual:false}; }
@@ -858,7 +876,7 @@ function vEsteban(){
   const eq=S.equipo[0]; const nombre=eq&&S.nombres[eq.id]||"Esteban"; const corto=nombre.split(" ")[0];
   const dias=(eq&&eq.dias)||{}; const filas=[]; const usr=(S.usuarios||[]).find(u=>u.rol==="profe"&&(!eq||u.id===eq.id)); const desde=(usr&&usr.alta)||"";
   for(let i=0;i<21;i++){ const d=new Date(now.getFullYear(),now.getMonth(),now.getDate()-i); const f=toISO(d); const dow=d.getDay(); if(desde&&f<desde&&!dias[f]) continue;
-    const ts=turnos("JUMP").filter(t=>t.dia===dow).map(t=>({...t,al:t.al.filter(a=>vaEn(a,t,f))})).filter(t=>t.al.length);
+    const ts=turnosEsteban().filter(t=>t.dia===dow).map(t=>({...t,al:t.al.filter(a=>vaEn(a,t,f))})).filter(t=>t.al.length);
     const h=dias[f]||0; if(!ts.length&&!h) continue;
     const mk=(S.asHist||{})[f]||{}; const esper=ts.reduce((s,t)=>s+t.al.length,0); const marc=ts.reduce((s,t)=>s+t.al.filter(a=>mk[`${a.id}|${t.hora}`]).length,0);
     const enHist=i<=20; const asis=!ts.length?"":!enHist?"":marc>=esper?'<span class="tag" style="background:var(--k-ok-s);color:var(--k-ok)">✓ Asistencia</span>':marc?`<span class="tag rec">Asistencia ${marc}/${esper}</span>`:(f===hoyISO?'<span class="tag">Asistencia pendiente</span>':'<span class="tag no">✗ Sin asistencia</span>');
@@ -993,7 +1011,9 @@ function openPagoProfe(){
   setTimeout(()=>$("#ppMonto").focus(),50);
 }
 
-function turnosDadosJump(f){ const dow=isoDate(f).getDay(); return turnos("JUMP").filter(t=>t.dia===dow).length; }
+// Turnos que da Esteban (Jump y sus clases en Espacio).
+const turnosEsteban=()=>[...turnos("JUMP"),...turnos("ESPACIO_E")];
+function turnosDadosJump(f){ const dow=isoDate(f).getDay(); return turnosEsteban().filter(t=>t.dia===dow).length; }
 function vHoras(){
   const m=mesKey(now); const h=horasMes(S.horas,m); const vh=S.cfg.valorHora||0; const fact=ganadoEn(m);
   const cobMes=S.hMovs.filter(x=>x.fecha.startsWith(m)).reduce((t,x)=>t+(Number(x.monto)||0),0); const {saldo}=saldoProfe();
@@ -1040,11 +1060,12 @@ function saveFin(){ render(); if(!targetId()){ toast(S.esOwner?"Esteban todavía
   const p=fQueue.then(()=>safe(()=>finDoc().set(data))).finally(()=>{fPend--;}); fQueue=p.catch(()=>{}); return p; }
 const INICIO_PROFE="2026-11-01"; // Esteban arranca con la app el 1/11/2026: no se le reclama nada de antes
 const fmtCorto = f => { const d=isoDate(f); return `${DIAS[d.getDay()].toLowerCase()} ${d.getDate()}/${d.getMonth()+1}`; };
-function marcasDe(f){ return (S.asKey===`${f}_JUMP`) ? S.asMarcas : ((S.asHist[f])||{}); }
+// Marcas de asistencia de Esteban ese día (Jump y Espacio · Esteban), con lo que se está marcando ahora.
+function marcasDe(f){ const base={...((S.asHist[f])||{})}; if(S.asKey&&S.asKey.slice(0,10)===f&&deEsteban(S.asKey.slice(11))) Object.assign(base,S.asMarcas); return base; }
 function faltantes(){
   const hhmm=`${pad(now.getHours())}:${pad(now.getMinutes())}`; const out=[];
   for(let k=7;k>=0;k--){ const d=new Date(now); d.setDate(d.getDate()-k); const f=toISO(d); if(f<INICIO_PROFE) continue;
-    const ts=turnos("JUMP").filter(t=>t.dia===d.getDay()).sort((a,b)=>a.hora.localeCompare(b.hora)); if(!ts.length) continue;
+    const ts=turnosEsteban().filter(t=>t.dia===d.getDay()).sort((a,b)=>a.hora.localeCompare(b.hora)); if(!ts.length) continue;
     const mk=marcasDe(f); const esHoy=f===hoyISO;
     const sinAsist=ts.filter(t=>!esHoy||t.hora<=hhmm).map(t=>({hora:t.hora,n:t.al.filter(a=>vaEn(a,t,f)&&!(avisoApp(a.id,f,t.hora,"ausencia")&&!vuelveApp(a.id,f,t.hora))&&!mk[`${a.id}|${t.hora}`]).length})).filter(x=>x.n);
     const ultimo=ts[ts.length-1].hora; const termino=!esHoy||hhmm>=ultimo;
@@ -1139,7 +1160,7 @@ function guardarAsist(){ const yo=S.esOwner&&S.modo!=="profe"?"Gabriel":(S.esOwn
 async function marcar(a,hora,estado){
   S.asQuien=S.asQuien||{}; delete S.asQuien[`${a.id}|${hora}`];
   const k=`${a.id}|${hora}`; const prev=S.asMarcas[k]; const nuevo= prev===estado?null:estado;
-  if(nuevo==="falto") avisarDueno(`${nomProfe()}: ${a.nombre} faltó`,`${diaTxt(S.asFecha)} ${hora} · ${S.asClub==="ESPACIO"?"Espacio":"Jump"} · no avisó, pierde la clase`);
+  if(nuevo==="falto") avisarDueno(`${nomProfe()}: ${a.nombre} faltó`,`${diaTxt(S.asFecha)} ${hora} · ${CLUB_LBL[S.asClub]||S.asClub} · no avisó, pierde la clase`);
   const da=e=>e==="recupera"||e==="lluvia"?1:0; let delta=da(nuevo)-da(prev);
   const avA=avisoApp(a.id,S.asFecha,hora,"ausencia"); if(avA&&avA.conRecupero&&!vuelveApp(a.id,S.asFecha,hora)) delta=0;
   if(nuevo) S.asMarcas[k]=nuevo; else delete S.asMarcas[k];
@@ -1178,9 +1199,9 @@ function vQuien(){ const club=S.qvClub||"JUMP"; const hace=n=>toISO(new Date(now
       <span class="small">Última vez que vino: <b>${r.ult?`${fmtCorto(r.ult)} (${dHace(r.ult)})`:"—"}</b> · ${esPaquete(a)?esc(paqTxt(a)):pago(a,m)?`<span style="color:var(--ok)">Pagó ${mesSolo(m)}</span>`:montoMes(a,m)>0?`<span class="due">No pagó ${mesSolo(m)}</span>`:"Sin cuota este mes"}</span>
       ${alerta(x)||r.escrito?`<div class="row-act" style="flex-wrap:wrap;margin-top:2px">${wa?`<a class="mini go" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:'<span class="small muted">Sin teléfono</span>'}${r.escrito?`<span class="small muted">Le escribiste el ${fechaDM(r.seg)}</span><button class="mini" data-act="yaEscribiNo" data-id="${a.id}">Deshacer</button>`:`<button class="mini" data-act="yaEscribi" data-id="${a.id}">Ya le escribí</button>`}</div>`:""}</div></div>`; };
   return `<section class="sec" style="margin-top:4px">
-      <div class="clubs">${["JUMP","ESPACIO"].map(c=>`<button class="chip" data-act="qvClub" data-c="${c}" aria-pressed="${club===c}">${c==="ESPACIO"?"Espacio":"Jump"}</button>`).join("")}</div>
-      <p class="small muted" style="margin:0">${filas.length} alumnos en ${club==="ESPACIO"?"Espacio":"Jump"}${tT?` · vinieron a <b>${Math.round(vT/tT*100)}%</b> de sus clases en las últimas 4 semanas`:""}${nAl?` · <b class="due">${nAl} para escribirle${nAl===1?"":"s"}</b>`:""}. Arriba, los que más faltan.</p>
-      <p class="small muted" style="margin:0"><i class="qd v"></i> vino <i class="qd f"></i> faltó <i class="qd g"></i> avisó / suspendida <i class="qd s"></i> sin asistencia tomada · ${club==="JUMP"?"La toma Esteban.":"La tomás vos."}</p></section>
+      <div class="clubs">${clubesVis().map(c=>`<button class="chip" data-act="qvClub" data-c="${c}" aria-pressed="${club===c}">${CLUB_LBL[c]}</button>`).join("")}</div>
+      <p class="small muted" style="margin:0">${filas.length} alumnos en ${CLUB_LBL[club]}${tT?` · vinieron a <b>${Math.round(vT/tT*100)}%</b> de sus clases en las últimas 4 semanas`:""}${nAl?` · <b class="due">${nAl} para escribirle${nAl===1?"":"s"}</b>`:""}. Arriba, los que más faltan.</p>
+      <p class="small muted" style="margin:0"><i class="qd v"></i> vino <i class="qd f"></i> faltó <i class="qd g"></i> avisó / suspendida <i class="qd s"></i> sin asistencia tomada · ${deEsteban(club)?"La toma Esteban.":"La tomás vos."}</p></section>
     <section class="sec"><div class="list">${filas.map(fila).join("")||'<div class="empty">No hay alumnos en este club.</div>'}</div></section>`; }
 function rgRango(){ const [y,m]=RG.mes.split("-").map(Number); return [`${RG.mes}-01`,`${RG.mes}-${pad(new Date(y,m,0).getDate())}`]; }
 async function rgCargar(forzar){ if(!S.db) return; if(!RG.mes) RG.mes=mesKey(now); const key=RG.mes; if(!forzar&&RG.key===key) return; RG.key=key; RG.cargando=true; RG.err=false; const [d1,d2]=rgRango();
@@ -1188,9 +1209,9 @@ async function rgCargar(forzar){ if(!S.db) return; if(!RG.mes) RG.mes=mesKey(now
     if(RG.key!==key) return; RG.as=a.docs.map(x=>x.data()); RG.av=v.docs.map(x=>({id:x.id,...x.data()})); }
   catch(e){ console.error(e); RG.err=true; RG.key=""; }
   RG.cargando=false; if(S.tab==="asist"&&$("#overlay").hidden) render(); }
-const rgClubOk=c=>S.modo==="profe"?c==="JUMP":(!RG.club||RG.club===c);
+const rgClubOk=c=>S.modo==="profe"?deEsteban(c):(!RG.club||RG.club===c);
 const rgNom=id=>(S.alumnos.find(a=>a.id===id)||{}).nombre||"Alumno";
-const rgClubN=c=>c==="ESPACIO"?"Espacio":"Jump";
+const rgClubN=c=>CLUB_LBL[c]||c;
 const rgFecha=f=>{ const d=isoDate(f); return `${DIAS[d.getDay()]} ${d.getDate()}/${d.getMonth()+1}`; };
 const rgBusca=()=>true;
 const rgDataN=ids=>esc(ids.map(id=>catNorm(rgNom(id))).join("|"));
@@ -1212,7 +1233,7 @@ function rgFaltas(){ const out={}; const add=(id,fecha,hora,club,tipo,por)=>{ co
 function rgHeader(txt){ const [y,m]=RG.mes.split("-").map(Number);
   return `<section class="sec" style="margin-top:0">
     <div class="sec-head"><button class="icon-btn" data-act="rgMes" data-d="-1" aria-label="Mes anterior">‹</button><h2 class="disp" style="font-size:22px;text-transform:capitalize">${mesLbl(RG.mes)}</h2><button class="icon-btn" data-act="rgMes" data-d="1" aria-label="Mes siguiente" ${RG.mes>=mesKey(now)?"disabled":""}>›</button></div>
-    ${S.modo==="profe"?"":`<div class="seg" style="margin:0">${[["","Los dos"],["JUMP","Jump"],["ESPACIO","Espacio"]].map(([v,l])=>`<button type="button" class="seg-b" data-act="rgClub" data-v="${v}" aria-pressed="${RG.club===v}">${l}</button>`).join("")}</div>`}
+    ${S.modo==="profe"?"":`<div class="seg" style="margin:0">${[["","Todos"],...clubesVis().map(c=>[c,CLUB_LBL[c]])].map(([v,l])=>`<button type="button" class="seg-b" data-act="rgClub" data-v="${v}" aria-pressed="${RG.club===v}">${l}</button>`).join("")}</div>`}
     <input class="search" id="rgQ" type="search" placeholder="Buscar un alumno" value="${esc(RG.q)}" autocomplete="off">
     <p class="small muted" style="margin:0">${txt}</p></section>`; }
 function vRegistro(v){
@@ -1247,7 +1268,7 @@ function vAsistDia(){
   const extras=Object.keys(S.asMarcas).filter(k=>S.asMarcas[k]==="recuperando").map(k=>{const [id,hora]=k.split("|"); return {a:S.alumnos.find(x=>x.id===id),hora};}).filter(x=>x.a);
   return `
   <section class="sec" style="margin-top:4px">
-    <div class="clubs" ${S.modo==="profe"?"hidden":""}>${["ESPACIO","JUMP"].map(c=>`<button class="chip" data-act="asClub" data-c="${c}" aria-pressed="${S.asClub===c}">${c==="ESPACIO"?"Espacio":"Jump · Esteban"}</button>`).join("")}</div>
+    <div class="clubs" ${S.modo==="profe"&&!hayClub("ESPACIO_E")?"hidden":""}>${(S.modo==="profe"?["JUMP",...(hayClub("ESPACIO_E")?["ESPACIO_E"]:[])]:["ESPACIO",...(hayClub("ESPACIO_E")?["ESPACIO_E"]:[]),"JUMP"]).map(c=>`<button class="chip" data-act="asClub" data-c="${c}" aria-pressed="${S.asClub===c}">${c==="JUMP"&&S.modo!=="profe"?"Jump · Esteban":CLUB_LBL[c]}</button>`).join("")}</div>
     ${soloVerAsist()?`<div class="notice" style="margin:0;text-align:center">👀 <b>Jump la toma Esteban.</b> Acá solo la ves: quién vino, quién faltó y quién avisó.</div>`:""}
     <div class="sec-head"><button class="icon-btn" data-act="asDia" data-d="-1" aria-label="Día anterior">‹</button>
       <div style="text-align:center"><h2 class="disp" style="font-size:22px">${DIAS_LARGO[dow]} ${f.getDate()}</h2><span class="small muted">${f.toLocaleDateString("es-AR",{month:"long"})}${esHoy?" · hoy":""}</span></div>
@@ -1256,7 +1277,7 @@ function vAsistDia(){
     ${slots.length?asistPendHTML(slots):""}
     ${slots.length?`<p class="small muted num" style="margin:0;text-align:center"><b class="free">${cnt("vino")}</b> vinieron · <b class="due">${cnt("falto")}</b> faltaron · ${cnt("recuperando")} recuperaron${cnt("lluvia")?` · ${cnt("lluvia")} por lluvia`:""}</p>`:""}
   </section>
-  ${slots.length?slots.map(t=>asistTurnoHTML(t,extras)).join(""):`<div class="empty" style="margin-top:16px">No hay nadie anotado en ${S.asClub==="ESPACIO"?"Espacio":"Jump"} este día.</div>`}
+  ${slots.length?slots.map(t=>asistTurnoHTML(t,extras)).join(""):`<div class="empty" style="margin-top:16px">No hay nadie anotado en ${CLUB_LBL[S.asClub]||S.asClub} este día.</div>`}
   ${vacios.length?`<section class="sec"><div class="sec-head"><h3>Turnos vacíos</h3></div><p class="small muted" style="margin:0">Sin alumnos fijos ni recuperaciones. Si viene alguien a recuperar o a una clase extra, tocá el horario.</p><div style="display:flex;gap:8px;flex-wrap:wrap">${vacios.map(t=>`<button class="mini" data-act="asRecAdd" data-hora="${t.hora}">${t.hora} · 4 libres</button>`).join("")}</div></section>`:""}
   ${S.modo!=="profe"&&S.downloads?`<button class="mini" data-act="asCSV" style="margin-top:16px">Descargar asistencia de ${mesSolo(S.asFecha.slice(0,7))} (CSV)</button>`:""}
   <p class="small muted" style="margin:18px 0 90px">Tocá el <b style="color:var(--ink)">nombre</b> si vino (se pone verde) o la <b style="color:var(--ink)">✗</b> si faltó (se pone rojo). <b style="color:var(--ink)">Vinieron todos</b> marca presentes a los que quedan. Cuando el turno queda todo marcado se cierra solo. <b style="color:var(--ink)">Faltó</b> sin avisar: pierde la clase (si querés dársela igual, sumásela desde su ficha). Los que avisaron por la app aparecen abajo y no hace falta marcarlos.</p>`;
@@ -1326,7 +1347,7 @@ function llFechas(){ const out=[]; if(!LL.desde) return out; const h=LL.hasta&&L
 async function openLluvia(fecha,motivo){ LL.desde=fecha||hoyISO; LL.hasta=LL.desde; if(motivo) LL.motivo=motivo; LL.club=S.modo==="profe"?"JUMP":(S.club||""); await llCargarYa(); llSelTodo(); pintarLluvia(); }
 async function llCargarYa(){ LL.ya=new Set();
   try{ const d=await suspRef().get(); Object.keys((d.exists&&d.data().t)||{}).forEach(k=>{ const [c,f,h]=k.split("|"); LL.ya.add(`${f}|${c}|${h}`); }); }catch(e){}
-  for(const f of llFechas()) for(const c of ["JUMP","ESPACIO"]){ try{ const d=await S.db.collection("asistencia").doc(`${f}_${c}`).get(); const mk=(d.exists&&d.data().marcas)||{}; Object.keys(mk).forEach(k=>{ if(mk[k]==="lluvia") LL.ya.add(`${f}|${c}|${k.split("|")[1]}`); }); }catch(e){} } }
+  for(const f of llFechas()) for(const c of CLUBES){ try{ const d=await S.db.collection("asistencia").doc(`${f}_${c}`).get(); const mk=(d.exists&&d.data().marcas)||{}; Object.keys(mk).forEach(k=>{ if(mk[k]==="lluvia") LL.ya.add(`${f}|${c}|${k.split("|")[1]}`); }); }catch(e){} } }
 function llSelTodo(){ const ya=new Date(); const ahora=`${pad(ya.getHours())}:${pad(ya.getMinutes())}`;
   LL.sel=new Set(lluviaTurnos().filter(t=>!LL.ya.has(t.k)&&(t.fecha>hoyISO||t.hora>ahora)).map(t=>t.k)); }
 function lluviaTurnos(){ const out=[]; llFechas().forEach(f=>{ const dow=isoDate(f).getDay();
@@ -1337,9 +1358,9 @@ function pintarLluvia(){ const ts=lluviaTurnos(); const elegidos=ts.filter(t=>LL
   openSheet(`<div style="display:grid;gap:4px"><span class="flabel">${ll?"🌧 Lluvia":"⛔ No hay clases"}</span><h2 class="disp">Suspender clases</h2></div>
     <div class="seg" style="grid-template-columns:1fr 1fr;margin:0"><button type="button" class="seg-b" data-act="llMot" data-v="lluvia" aria-pressed="${ll}">🌧 Por lluvia</button><button type="button" class="seg-b" data-act="llMot" data-v="sin" aria-pressed="${!ll}">⛔ No hay clases</button></div>
     <div class="two"><div class="field"><label for="llF">Desde</label><input id="llF" type="date" value="${LL.desde}" min="${hoyISO}"></div><div class="field"><label for="llH">Hasta</label><input id="llH" type="date" value="${LL.hasta||LL.desde}" min="${LL.desde}"></div></div>
-    <div class="field"><label>Club</label><div class="seg" style="grid-template-columns:repeat(${S.modo==="profe"?1:3},1fr);margin:0">${(S.modo==="profe"?[["JUMP","Jump"]]:[["","Los dos"],["JUMP","Jump"],["ESPACIO","Espacio"]]).map(([v,l])=>`<button type="button" class="seg-b" data-act="llClub" data-v="${v}" aria-pressed="${LL.club===v}">${l}</button>`).join("")}</div></div>
+    <div class="field"><label>Club</label><div class="seg" style="grid-template-columns:repeat(${S.modo==="profe"?(hayClub("ESPACIO_E")?2:1):clubesVis().length+1},1fr);margin:0">${(S.modo==="profe"?[["JUMP","Jump"],...(hayClub("ESPACIO_E")?[["ESPACIO_E","Espacio · Esteban"]]:[])]:[["","Todos"],...clubesVis().map(c=>[c,CLUB_LBL[c]])]).map(([v,l])=>`<button type="button" class="seg-b" data-act="llClub" data-v="${v}" aria-pressed="${LL.club===v}">${l}</button>`).join("")}</div></div>
     <div class="aum-list">${ts.length?Object.keys(porDia).map(f=>{ const d=isoDate(f); return `<span class="flabel" style="margin:6px 0 2px">${DIAS_LARGO[d.getDay()]} ${d.getDate()}/${d.getMonth()+1}</span>${porDia[f].map(t=>{ const ya=LL.ya.has(t.k), on=LL.sel.has(t.k);
-      return `<label class="aum-row ${on||ya?"on":""}"><input type="checkbox" data-act="llT" data-k="${t.k}" ${on||ya?"checked":""} ${ya?"disabled":""}><span class="aum-n"><b>${t.hora} · ${t.club==="ESPACIO"?"Espacio":"Jump"}</b><small>${ya?"Ya está suspendida":t.al.length?`${t.al.length} alumno${t.al.length===1?"":"s"}${t.nivel?" · "+esc(t.nivel):""}`:"Vacío · nadie reserva ahí"}</small></span><span class="tag ${t.club}">${t.club==="ESPACIO"?"Espacio":"Jump"}</span></label>`; }).join("")}`; }).join(""):`<div class="empty">No hay turnos en esas fechas.</div>`}</div>
+      return `<label class="aum-row ${on||ya?"on":""}"><input type="checkbox" data-act="llT" data-k="${t.k}" ${on||ya?"checked":""} ${ya?"disabled":""}><span class="aum-n"><b>${t.hora} · ${CLUB_LBL[t.club]||t.club}</b><small>${ya?"Ya está suspendida":t.al.length?`${t.al.length} alumno${t.al.length===1?"":"s"}${t.nivel?" · "+esc(t.nivel):""}`:"Vacío · nadie reserva ahí"}</small></span><span class="tag ${t.club}">${CLUB_LBL[t.club]||t.club}</span></label>`; }).join("")}`; }).join(""):`<div class="empty">No hay turnos en esas fechas.</div>`}</div>
     <p class="small aum-exp">A cada alumno de los turnos elegidos se le suma <b>una clase para recuperar</b> (2 semanas), le llega una <b>notificación</b> al celular y esos turnos <b>no aparecen para recuperar</b>. Al final te armo el mensaje para el grupo.</p>
     <div class="btns"><button class="btn sec2" data-act="close">Cancelar</button><button class="btn pri" data-act="llOk" ${nt?"":"disabled"}>Suspender ${nt} turno${nt===1?"":"s"} · ${n} alumnos</button></div>`); }
 const fechaTxtLL=f=>{ const d=isoDate(f); return f===hoyISO?"hoy":`el ${DIAS_LARGO[d.getDay()].toLowerCase()} ${d.getDate()}`; };
@@ -1360,13 +1381,13 @@ async function confirmarLluvia(b){ const ts=lluviaTurnos().filter(t=>LL.sel.has(
   const fallaron=[];
   // Los de paquete van aparte (paq): su aviso dice que no se les descuenta, no que recuperan.
   const esPaqId=id=>esPaquete(S.alumnos.find(x=>x.id===id));
-  for(const t of ts){ const ids=await lluviaTurno(t.club,t.fecha,t.hora,true); if(!ids){ fallaron.push(t); continue; } tot+=ids.length; lineas.push(`${t.fecha}|${t.hora} (${t.club==="ESPACIO"?"Espacio La 10":"Jump"})`);
+  for(const t of ts){ const ids=await lluviaTurno(t.club,t.fecha,t.hora,true); if(!ids){ fallaron.push(t); continue; } tot+=ids.length; lineas.push(`${t.fecha}|${t.hora} (${CLUB_LARGO[lugarDe(t.club)]||t.club})`);
     const rec=ids.filter(id=>!esPaqId(id)), paq=ids.filter(esPaqId);
     if(ids.length) items.push({club:t.club,fecha:t.fecha,hora:t.hora,alumnos:rec,...(paq.length?{paq}:{})});
     if(ll&&ids.length) await safe(()=>S.db.doc(`lluvias/${t.fecha}_${t.club}_${hhmmDe(t.hora)}`).set({club:t.club,fecha:t.fecha,hora:t.hora,alumnos:rec,...(paq.length?{paq,paqAvisado:false}:{}),notificado:false,creado:firebase.firestore.FieldValue.serverTimestamp()})); }
   if(fallaron.length){ const t={}; fallaron.forEach(x=>t[suspKey(x.club,x.fecha,x.hora)]=FV.delete()); await safe(()=>suspRef().set({t},{merge:true})); fallaron.forEach(x=>LL.ya.delete&&LL.ya.delete(x.k)); }
   if(!ll&&items.length) await safe(()=>S.db.collection("suspensiones").doc(`${Date.now().toString(36)}`).set({items,notificado:false,creado:firebase.firestore.FieldValue.serverTimestamp()}));
-  const fechas=[...new Set(ts.map(t=>t.fecha))].sort(); const dias=listaY(fechas.map(fechaTxtLL)); const club=LL.club?` en ${LL.club==="ESPACIO"?"Espacio La 10":"Jump"}`:"";
+  const fechas=[...new Set(ts.map(t=>t.fecha))].sort(); const dias=listaY(fechas.map(fechaTxtLL)); const club=LL.club?` en ${CLUB_LARGO[lugarDe(LL.club)]||LL.club}`:"";
   const det=fechas.length>1?lineas.map(x=>{ const [f,r]=x.split("|"); return `${fechaTxtLL(f)} ${r}`; }):lineas.map(x=>x.split("|")[1]);
   const msg=ll?`🌧 Por la lluvia se suspenden las clases de ${dias}: ${det.join(", ")}. A cada uno le queda la clase para recuperar en las próximas 2 semanas, la reservan desde la app.`
     :`📢 Aviso: ${dias} no hay clases${club}. A cada uno le queda la clase para recuperar: la pueden recuperar ${llOpciones(fechas)}, donde haya lugar. La reservan desde la app (tienen 2 semanas): ${typeof LINK_APP!=="undefined"?LINK_APP:""}`;
@@ -1404,7 +1425,7 @@ async function lluviaTurno(club,fecha,hora,auto=false){
   render(); toast(quitar?`Se quitó la lluvia de las ${hora}`:`${hora} suspendida por lluvia · ${cambios.length} con clase para recuperar`);
 }
 /* ---------- Clase extra cargada por el profe (desde Asistencia) ---------- */
-const clubTxtS=c=>c==="ESPACIO"?"Espacio":"Jump";
+const clubTxtS=c=>CLUB_LBL[c]||c;
 async function crearExtraStaff(a,club,fecha,hora){
   const hh=hhmmDe(hora), avId=`${a.id}_${fecha}_${hh}_recupera`, cid=`${club}_${fecha}_${hh}`, d=isoDate(fecha);
   const t=turnos(club).find(x=>x.dia===d.getDay()&&x.hora===hora)||{}; const FV=firebase.firestore.FieldValue;
@@ -1440,7 +1461,7 @@ function openAsRecAdd(hora){
   const yaEsta=a=>(t&&t.al||[]).includes(a)||S.avisos.some(v=>v.alumnoId===a.id&&v.tipo==="recupera"&&v.fecha===S.asFecha&&v.hora===hora)||S.asMarcas[`${a.id}|${hora}`];
   const listX=S.alumnos.filter(a=>a.activo!==false&&enClub(a,S.asClub)&&!yaEsta(a)).sort((x,y)=>(suya(y)-suya(x))||x.nombre.localeCompare(y.nombre));
   openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">↺ Viene a recuperar</h2><span class="small muted">${DIAS_LARGO[dow]} ${hora} · ${esc(nivelTxt(t?.nivel))}. Al marcarlo se le descuenta una clase pendiente.</span></div>
-    ${list.length?`<div class="list">${list.map(a=>`<button class="row" style="background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;width:100%" data-act="asRecSel" data-id="${a.id}" data-hora="${hora}"><span class="main"><span class="name">${esc(a.nombre)}</span><span class="meta">${a.categoria?`<span>${esc(a.categoria)}</span>`:""}<span class="tag rec">Debe ${recN(a)}</span>${suya(a)?'<span class="free">Su categoría</span>':""}</span></span><span class="mini">Elegir</span></button>`).join("")}</div>`:`<div class="empty">Nadie de ${S.asClub==="ESPACIO"?"Espacio":"Jump"} tiene clases pendientes.</div>`}
+    ${list.length?`<div class="list">${list.map(a=>`<button class="row" style="background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;width:100%" data-act="asRecSel" data-id="${a.id}" data-hora="${hora}"><span class="main"><span class="name">${esc(a.nombre)}</span><span class="meta">${a.categoria?`<span>${esc(a.categoria)}</span>`:""}<span class="tag rec">Debe ${recN(a)}</span>${suya(a)?'<span class="free">Su categoría</span>':""}</span></span><span class="mini">Elegir</span></button>`).join("")}</div>`:`<div class="empty">Nadie de ${CLUB_LBL[S.asClub]||S.asClub} tiene clases pendientes.</div>`}
     <div style="display:grid;gap:4px;margin-top:10px"><h2 class="disp">＋ Clase extra</h2><span class="small muted">Viene fuera de su día y <b>no tiene nada para recuperar</b>. No se le descuenta nada: <b>se le cobra una clase más</b> en la cuota del mes que viene y le aparece en la app.</span></div>
     <input id="exBus" placeholder="Buscar alumno…" autocomplete="off" oninput="const q=this.value.toLowerCase();document.querySelectorAll('#exList [data-n]').forEach(r=>r.hidden=!r.dataset.n.includes(q))">
     <div class="list" id="exList">${listX.map(a=>`<button class="row" data-n="${esc(a.nombre.toLowerCase())}" style="background:none;border-left:0;border-right:0;border-bottom:0;text-align:left;width:100%" data-act="asExtraSel" data-id="${a.id}" data-hora="${hora}"><span class="main"><span class="name">${esc(a.nombre)}</span><span class="meta">${a.categoria?`<span>${esc(a.categoria)}</span>`:""}${suya(a)?'<span class="free">Su categoría</span>':""}${precioEn(a)?`<span>${money(precioEn(a))}</span>`:""}</span></span><span class="mini">Extra</span></button>`).join("")||'<div class="empty">No hay alumnos.</div>'}</div>
@@ -1477,7 +1498,7 @@ function asisLinea(a){ const out=[], ahora=Date.now(), st=S.suspT||{}, A=S.as62|
       if(!e) e=st[suspKey(club,f,h.hora)]||st[suspKey(club,f,"*")]?"susp":(S.avisos||[]).some(v=>v.alumnoId===a.id&&v.fecha===f&&v.hora===h.hora&&v.tipo==="ausencia"&&!vuelveApp(a.id,f,h.hora))?"aviso":"sin";
       out.push({f,hora:h.hora,club,e,fija:true}); }); }
   // Recuperaciones a las que vino (otro día u horario)
-  Object.entries(A).forEach(([k,mk])=>{ const [f,club]=k.split("_"); Object.entries(mk).forEach(([kk,e])=>{ const [id,h]=kk.split("|"); if(id===a.id&&(e==="recuperando"||e==="vino")&&!out.some(x=>x.f===f&&x.hora===h)) out.push({f,hora:h,club,e:"vino",fija:false}); }); });
+  Object.entries(A).forEach(([k,mk])=>{ const f=k.slice(0,10), club=k.slice(11); Object.entries(mk).forEach(([kk,e])=>{ const [id,h]=kk.split("|"); if(id===a.id&&(e==="recuperando"||e==="vino")&&!out.some(x=>x.f===f&&x.hora===h)) out.push({f,hora:h,club,e:"vino",fija:false}); }); });
   return out.sort((x,y)=>(x.f+x.hora).localeCompare(y.f+y.hora)); }
 function riesgoDe(a){ const L=asisLinea(a); const hace=n=>toISO(new Date(now.getFullYear(),now.getMonth(),now.getDate()-n));
   const vinos=L.filter(x=>x.e==="vino"), ult=vinos.length?vinos[vinos.length-1].f:null;
@@ -1562,7 +1583,7 @@ function render(){
   if(S.modo!=="profe"&&S.esOwner&&!render._ini){ render._ini=1; S.tab="inicio"; }
   if(!tabsDe().includes(S.tab)&&!(S.modo!=="profe"&&["asist","recuperar","hoy","admin","captar","riesgo"].includes(S.tab))) S.tab=tabsDe()[0];
 
-  if(S.modo==="profe"){ S.club="JUMP"; S.asClub="JUMP"; }
+  if(S.modo==="profe"){ S.club=""; if(!deEsteban(S.asClub)) S.asClub="JUMP"; } // Esteban: sus dos grupos (Jump y Espacio · Esteban)
   renderTabs(); $("#cfgBtn").hidden=!S.esOwner; objBar();
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===S.tab||(b.dataset.tab==="alumnos"&&(S.tab==="recuperar"||S.tab==="captar"||S.tab==="riesgo")&&S.modo!=="profe")));
   document.querySelectorAll("#clubs .chip").forEach(b=>b.setAttribute("aria-pressed",b.dataset.club===S.club));
@@ -1622,7 +1643,7 @@ function openAumento(){ const act=mesKey(now); if(!AUM.desde) AUM.desde=mesSig(a
       <div class="field"><label for="aumMonto">Sube por clase</label><input id="aumMonto" type="number" inputmode="numeric" min="0" step="500" value="${AUM.monto||""}" placeholder="Ej: 2500"></div></div>
     <div class="seg" style="grid-template-columns:repeat(4,1fr);margin:0">${[1000,2000,2500,5000].map(v=>`<button type="button" class="seg-b" data-act="aumM" data-v="${v}" aria-pressed="${AUM.monto===v}">+${v/1000}k</button>`).join("")}</div>
     <p class="small aum-exp">${exp}</p>
-    ${solo?"":`<div class="aum-sel"><span class="small"><b>${n}</b> de ${al.length} alumnos</span><span class="aum-q"><button type="button" class="linkish" data-act="aumQ" data-v="todos">Todos</button><button type="button" class="linkish" data-act="aumQ" data-v="nadie">Ninguno</button><button type="button" class="linkish" data-act="aumQ" data-v="JUMP">Jump</button><button type="button" class="linkish" data-act="aumQ" data-v="ESPACIO">Espacio</button></span></div>
+    ${solo?"":`<div class="aum-sel"><span class="small"><b>${n}</b> de ${al.length} alumnos</span><span class="aum-q"><button type="button" class="linkish" data-act="aumQ" data-v="todos">Todos</button><button type="button" class="linkish" data-act="aumQ" data-v="nadie">Ninguno</button><button type="button" class="linkish" data-act="aumQ" data-v="JUMP">Jump</button><button type="button" class="linkish" data-act="aumQ" data-v="ESPACIO">Espacio</button>${hayClub("ESPACIO_E")?`<button type="button" class="linkish" data-act="aumQ" data-v="ESPACIO_E">Espacio · Esteban</button>`:""}</span></div>
     ${meses.length?`<div class="aum-sel" style="margin-top:-4px"><span class="small muted">Último aumento:</span><span class="aum-q">${meses.map(m=>`<button type="button" class="linkish" data-act="aumQ" data-v="u:${m}">${mesCorto(m)}</button>`).join("")}<button type="button" class="linkish" data-act="aumQ" data-v="u:">Sin dato</button></span></div>`:""}`}
     <div class="aum-list">${al.map(a=>{ const pl=aumPlan(a,AUM.desde,AUM.monto||0); const on=AUM.sel.has(a.id); const px=aumentoProx(a);
       return `<label class="aum-row ${on?"on":""}"><input type="checkbox" data-act="aumT" data-id="${a.id}" ${on?"checked":""}><span class="aum-n"><b>${esc(a.nombre)}</b><small>Empezó: ${desdeTxt(a,true)} · Últ. aumento: ${ult(a)}${px&&px.desde!==AUM.desde?` · programado ${mesCorto(px.desde)}`:""}</small></span><span class="aum-p num">${tipo==="registro"?money(pl.precio):`${money(pl.antes)} → <b>${money(pl.precio)}</b>`}</span></label>`; }).join("")}</div>
@@ -1728,7 +1749,7 @@ $("#overlay").addEventListener("click",e=>{ if(e.target.id==="overlay"){ if(type
 
 function hRow(h={dia:1,hora:"18:00"},club){
   const c=h.club||club||($("#aClub")&&$("#aClub").value)||S.club||"JUMP";
-  return `<div class="hrow" data-nivel="${esc(h.nivel||"")}"><select class="hd" aria-label="Día">${[1,2,3,4,5,6,0].map(d=>`<option value="${d}" ${h.dia===d?"selected":""}>${DIAS_LARGO[d]}</option>`).join("")}</select><input type="time" aria-label="Hora" value="${h.hora}" step="900"><select class="hc" aria-label="Club">${["JUMP","ESPACIO"].map(x=>`<option value="${x}" ${c===x?"selected":""}>${CLUB_LBL[x]}</option>`).join("")}</select><button type="button" class="x" data-act="hdel" aria-label="Quitar horario">×</button></div>`;
+  return `<div class="hrow" data-nivel="${esc(h.nivel||"")}"><select class="hd" aria-label="Día">${[1,2,3,4,5,6,0].map(d=>`<option value="${d}" ${h.dia===d?"selected":""}>${DIAS_LARGO[d]}</option>`).join("")}</select><input type="time" aria-label="Hora" value="${h.hora}" step="900"><select class="hc" aria-label="Club">${CLUBES.map(x=>`<option value="${x}" ${c===x?"selected":""}>${CLUB_LBL[x]}</option>`).join("")}</select><button type="button" class="x" data-act="hdel" aria-label="Quitar horario">×</button></div>`;
 }
 const EST_TXT={vino:"Vino",falto:"Faltó sin avisar",recupera:"Avisó · recupera",recuperando:"Vino a recuperar",lluvia:"Clase suspendida · recupera"};
 const EST_COL={vino:"var(--ok)",falto:"var(--warn)",recupera:"var(--sun)",recuperando:"var(--jump)",lluvia:"#2f5f9e"};
@@ -1885,7 +1906,7 @@ function formAlumno(a={},leadId=""){
   const datos=`<div class="fa2-card fa2-form">
       <div class="fa2-f"><label for="aNom">Nombre</label><input id="aNom" required value="${esc(a.nombre)}" autocomplete="off"></div>
       <div class="fa2-f2"><div class="fa2-f"><label for="aTel">Teléfono</label><input id="aTel" inputmode="tel" value="${esc(a.tel)}" autocomplete="off"></div>
-      <div class="fa2-f"><label for="aClub">Club principal</label><select id="aClub">${["JUMP","ESPACIO"].map(c=>`<option value="${c}" ${(a.club||S.club||"JUMP")===c?"selected":""}>${CLUB_LBL[c]}</option>`).join("")}</select></div></div>
+      <div class="fa2-f"><label for="aClub">Club principal</label><select id="aClub">${CLUBES.map(c=>`<option value="${c}" ${(a.club||S.club||"JUMP")===c?"selected":""}>${CLUB_LBL[c]}</option>`).join("")}</select></div></div>
       <div class="fa2-f"><span class="fa2-lb">Categoría</span>${catPicker("aCat",a.categoria)}</div></div>`;
   const horarios=`<h3 class="fa2-sh">Horarios fijos <button type="button" class="fa2-sh-a" data-act="hadd">${fi("plus")} Otro día</button></h3>
     <div id="hList" class="fa2-card fa2-hl">${(a.horarios&&a.horarios.length?a.horarios:[{dia:1,hora:"18:00"}]).map(h=>hRow(h,a.club)).join("")}</div>
@@ -2004,7 +2025,7 @@ function formLead(l={}){
       <div class="field"><label for="lOrig">Cómo llegó</label><select id="lOrig">${ORIGENES.map(o=>`<option ${(l.origen||"Instagram")===o?"selected":""}>${o}</option>`).join("")}</select></div>
     </div>
     <div class="two">
-      <div class="field"><label for="lClub">Club</label><select id="lClub"><option value="">Sin definir</option>${["JUMP","ESPACIO"].map(c=>`<option ${l.club===c?"selected":""}>${c}</option>`).join("")}</select></div>
+      <div class="field"><label for="lClub">Club</label><select id="lClub"><option value="">Sin definir</option>${["JUMP","ESPACIO"].map(c=>`<option value="${c}" ${l.club===c?"selected":""}>${CLUB_LBL[c]}</option>`).join("")}</select></div>
       <div class="field"><label for="lProx">Volver a escribir</label><input id="lProx" type="date" value="${l.proximo||hoyISO}"></div>
     </div>
     <div class="field"><label for="lNota">Nota</label><textarea id="lNota" rows="2" placeholder="Qué busca, horarios que puede…">${esc(l.nota)}</textarea></div>
@@ -2059,7 +2080,7 @@ let TCAT_VOLVER=false;
 function openTurnoCat(club,dia,hora,volver){
   TCAT_VOLVER=!!volver;
   const al=alumnosDelTurno(club,dia,hora); const act=(al.flatMap(a=>(a.horarios||[]).filter(h=>h.dia===dia&&h.hora===hora&&clubH(a,h)===club).map(h=>h.nivel||""))).find(Boolean)||"";
-  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">Categoría del turno</h2><span class="small muted">${DIAS_LARGO[dia]} ${hora} · ${club==="ESPACIO"?"Espacio":"Jump"} · ${al.length} alumno${al.length===1?"":"s"}${al.length?`: ${esc(al.map(a=>nombreCorto(a.nombre)).join(", "))}`:""}.<br>Podés marcar <b>una o varias</b>. Solo pueden venir a recuperar acá los de esas categorías.</span></div>
+  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">Categoría del turno</h2><span class="small muted">${DIAS_LARGO[dia]} ${hora} · ${CLUB_LBL[club]||club} · ${al.length} alumno${al.length===1?"":"s"}${al.length?`: ${esc(al.map(a=>nombreCorto(a.nombre)).join(", "))}`:""}.<br>Podés marcar <b>una o varias</b>. Solo pueden venir a recuperar acá los de esas categorías.</span></div>
     <div class="field">${catPickerMulti("tCat",act)}</div>
     <div style="display:flex;gap:8px;justify-content:flex-end"><button class="mini" data-act="close">Cancelar</button><button class="mini go" data-act="turnoCatOk" data-club="${club}" data-dia="${dia}" data-hora="${hora}">Guardar</button></div>`);
 }
@@ -2158,10 +2179,10 @@ document.addEventListener("click",async e=>{
     case "incompletos": openIncompletos(); break;
     case "incCatOk": if(A) await ponerCatInc(A,b.dataset.v); break;
     case "turnosSinCat": openTurnosSinCat(); break;
-    case "turnoCatL": if(S.modo==="profe"&&b.dataset.club!=="JUMP") break; openTurnoCat(b.dataset.club,Number(b.dataset.dia),b.dataset.hora,true); break;
+    case "turnoCatL": if(S.modo==="profe"&&!deEsteban(b.dataset.club)) break; openTurnoCat(b.dataset.club,Number(b.dataset.dia),b.dataset.hora,true); break;
     case "catPickM": elegirCatM(b); break;
     case "sinCatOk": if(A) await ponerSinCat(A,b.dataset.v); break;
-    case "turnoCat": if(S.modo==="profe"&&b.dataset.club!=="JUMP") break; openTurnoCat(b.dataset.club,Number(b.dataset.dia),b.dataset.hora); break;
+    case "turnoCat": if(S.modo==="profe"&&!deEsteban(b.dataset.club)) break; openTurnoCat(b.dataset.club,Number(b.dataset.dia),b.dataset.hora); break;
     case "turnoCatOk": guardarTurnoCat(b); break;
     case "paqPago": if(A) openPaq(A); break;
     case "promoNueva": openPromo(b.dataset.seg); break;
@@ -2233,14 +2254,14 @@ document.addEventListener("click",async e=>{
       render(); if(n&&await guardarAsist()) toast(`${n} presente${n===1?"":"s"} a las ${h}. Si alguno faltó, tocá ✗.`); break; }
     case "asOpen": { S.asOpen=S.asOpen||new Set(); const k=b.dataset.k; if(S.asOpen.has(k)) S.asOpen.delete(k); else S.asOpen.add(k); render(); break; }
     case "asAbrir": { S.asAbrir=S.asAbrir||new Set(); S.asAbrir.add(`${b.dataset.id}|${b.dataset.hora}`); render(); break; }
-    case "asRecNo": if(A){ const k=`${A.id}|${b.dataset.hora}`; if(S.asMarcas[k]==="falto") delete S.asMarcas[k]; else S.asMarcas[k]="falto"; render(); if(await guardarAsist()&&S.asMarcas[k]){ toast(`${A.nombre} no vino a recuperar: pierde esa clase`); avisarDueno(`${nomProfe()}: ${A.nombre} no vino a recuperar`,`${diaTxt(S.asFecha)} ${b.dataset.hora} · ${S.asClub==="ESPACIO"?"Espacio":"Jump"}`); } } break;
+    case "asRecNo": if(A){ const k=`${A.id}|${b.dataset.hora}`; if(S.asMarcas[k]==="falto") delete S.asMarcas[k]; else S.asMarcas[k]="falto"; render(); if(await guardarAsist()&&S.asMarcas[k]){ toast(`${A.nombre} no vino a recuperar: pierde esa clase`); avisarDueno(`${nomProfe()}: ${A.nombre} no vino a recuperar`,`${diaTxt(S.asFecha)} ${b.dataset.hora} · ${CLUB_LBL[S.asClub]||S.asClub}`); } } break;
     case "asLluvia": await lluviaTurno(S.asClub,S.asFecha,b.dataset.hora); break;
     case "lluvia": await openLluvia(b.dataset.f||hoyISO,"lluvia"); break;
     case "suspender": await openLluvia(b.dataset.f||hoyISO,"sin"); break;
     case "llClub": LL.club=b.dataset.v; llSelTodo(); pintarLluvia(); break;
     case "llMot": LL.motivo=b.dataset.v; pintarLluvia(); break;
     case "llOk": await confirmarLluvia(b); break;
-    case "asRecSel": if(A){ S.asMarcas[`${A.id}|${b.dataset.hora}`]="recuperando"; closeSheet(); if(await guardarAsist()){ await setRec(A,-1); toast(`${A.nombre} recupera hoy`); avisarDueno(`${nomProfe()} sumó a ${A.nombre} a recuperar`,`${diaTxt(S.asFecha)} ${b.dataset.hora} · ${S.asClub==="ESPACIO"?"Espacio":"Jump"} · se le descontó la clase`); } } break;
+    case "asRecSel": if(A){ S.asMarcas[`${A.id}|${b.dataset.hora}`]="recuperando"; closeSheet(); if(await guardarAsist()){ await setRec(A,-1); toast(`${A.nombre} recupera hoy`); avisarDueno(`${nomProfe()} sumó a ${A.nombre} a recuperar`,`${diaTxt(S.asFecha)} ${b.dataset.hora} · ${CLUB_LBL[S.asClub]||S.asClub} · se le descontó la clase`); } } break;
     case "asExtraSel": if(A){ const h=b.dataset.hora; closeSheet(); if(await crearExtraStaff(A,S.asClub,S.asFecha,h)){ toast(`${A.nombre}: clase extra cargada · se cobra en la cuota de ${mesSolo(mesCobroExtra(S.asFecha))}`); avisarDueno(`${nomProfe()} cargó una clase extra: ${A.nombre}`,`${diaTxt(S.asFecha)} ${h} · ${clubTxtS(S.asClub)} · se cobra aparte`); render(); } } break;
     case "asExtraQuitar": if(A){ const h=b.dataset.hora; if(!confirm(`¿Sacás la clase extra de ${A.nombre}? No se le cobra.`)) break; if(await quitarExtraStaff(A,S.asClub,S.asFecha,h)){ toast("Clase extra sacada"); avisarDueno(`${nomProfe()} sacó la clase extra de ${A.nombre}`,`${diaTxt(S.asFecha)} ${h} · ${clubTxtS(S.asClub)}`); render(); } } break;
     case "asAExtra": if(A){ const h=b.dataset.hora; if(!confirm(`¿${A.nombre} no tenía nada para recuperar?\n\nPasa a CLASE EXTRA: se le devuelve la clase que se le descontó y se le cobra una clase más en la cuota de ${mesSolo(mesCobroExtra(S.asFecha))}.`)) break; if(await pasarAExtra(A,h)){ toast(`${A.nombre}: ahora es clase extra`); avisarDueno(`${nomProfe()} pasó a ${A.nombre} a clase extra`,`${diaTxt(S.asFecha)} ${h} · ${clubTxtS(S.asClub)} · se cobra aparte`); render(); } } break;
@@ -2249,7 +2270,7 @@ document.addEventListener("click",async e=>{
     case "recTurno": closeSheet(); await lluviaTurno(b.dataset.club,b.dataset.f||hoyISO,b.dataset.hora); break;
     case "lluvia": openLluvia(b.dataset.club,Number(b.dataset.dia),b.dataset.hora,b.dataset.f||hoyISO); break;
     case "stepRec": { const el=$("#aRec"); el.textContent=Math.max(0,Number(el.textContent)+Number(b.dataset.d)); break; }
-    case "editA": if(A&&S.modo!=="profe"){ formAlumno(A); cargarHist(A); } else if(A&&clubsDe(A).has("JUMP")) openCatAlumno(A); break;
+    case "editA": if(A&&S.modo!=="profe"){ formAlumno(A); cargarHist(A); } else if(A&&[...clubsDe(A)].some(deEsteban)) openCatAlumno(A); break;
     case "close": closeSheet(); break;
     case "hadd": { const r=[...document.querySelectorAll("#hList .hrow .hc")].pop(); $("#hList").insertAdjacentHTML("beforeend",hRow(undefined,r?r.value:undefined)); break; }
     case "hdel": b.parentElement.remove(); break;

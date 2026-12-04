@@ -9,7 +9,7 @@
   const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
   const SUG_STAFF = ["¿Quién faltó esta semana sin avisar?", "¿Qué clases se suspendieron por lluvia este mes?", "¿Quiénes tienen clases para recuperar?", "Armame un mensaje para avisar que se suspende por lluvia"];
   const SUGERENCIAS = ["¿Cuántas clases tengo para recuperar?", "¿Hasta cuándo pago este mes?", "¿Cómo aviso que no voy?", "¿Qué pasa si llueve?"];
-  const club = c => c === "ESPACIO" ? "Espacio La 10" : "Jump";
+  const club = c => CLUB_LARGO[c] || c;
   const fechaTx = f => { const d = new Date(`${f}T12:00:00-03:00`); return `${DIAS[d.getUTCDay()]} ${d.getUTCDate()}/${d.getUTCMonth() + 1}`; };
   const escH = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   // La IA puede poner botones así: [[accion|Texto del botón]]. Solo se muestran las acciones que existen.
@@ -18,9 +18,9 @@
     const i0 = acc.indexOf(":"), k = i0 < 0 ? acc : acc.slice(0, i0), v = i0 < 0 ? "" : acc.slice(i0 + 1);
     if (modo() === "staff") {
       const A = () => (S.alumnos || []).find(a => a.id === v);
-      if (k === "ficha" || k === "mensaje") return !!A() && (S.modo !== "profe" || intentar(() => clubsDe(A()).has("JUMP"), false));
+      if (k === "ficha" || k === "mensaje") return !!A() && (S.modo !== "profe" || intentar(() => [...clubsDe(A())].some(deEsteban), false));
       if (k === "comprobante") return S.modo !== "profe" && !!A();
-      if (k === "lluvia" || k === "suspender") { const [f, c = ""] = v.split(","); return /^\d{4}-\d{2}-\d{2}$/.test(f) && f >= hoyISO && ["", "JUMP", "ESPACIO"].includes(c) && (S.modo !== "profe" || c !== "ESPACIO"); }
+      if (k === "lluvia" || k === "suspender") { const [f, c = ""] = v.split(","); return /^\d{4}-\d{2}-\d{2}$/.test(f) && f >= hoyISO && ["", ...CLUBES].includes(c) && (S.modo !== "profe" || c !== "ESPACIO"); }
       if (k === "pantalla") return (PANT_STAFF[S.modo === "profe" ? "profe" : "owner"]).includes(v);
       return false;
     }
@@ -131,7 +131,7 @@
 
   // Resumen para Gabriel o Esteban: alumnos, asistencia de las últimas 5 semanas, avisos y lluvias.
   async function contextoStaff() {
-    const profe = S.modo === "profe"; const ok = c => !profe || c === "JUMP";
+    const profe = S.modo === "profe"; const ok = c => !profe || deEsteban(c);
     const L = []; const ah = new Date(Date.now() - 3 * 3600e3);
     L.push(`AHORA ES: ${DIAS[ah.getUTCDay()]} ${ah.getUTCDate()}/${ah.getUTCMonth() + 1}/${ah.getUTCFullYear()} a las ${String(ah.getUTCHours()).padStart(2, "0")}:${String(ah.getUTCMinutes()).padStart(2, "0")} (hora de Argentina).`);
     L.push(profe ? "TE ESCRIBE: Esteban, profe de Jump. Solo ve los datos de Jump. No le hables de pagos ni de cuotas de los alumnos, ni de Espacio La 10." : "TE ESCRIBE: Gabriel, el dueño. Ve todo: los dos clubes, pagos y cuotas.");

@@ -67,7 +67,7 @@
     const scroll = box.querySelector(".plh-wrap"); const sx = scroll ? scroll.scrollLeft : 0, sy = scroll ? scroll.scrollTop : 0;
     const html = `
       <div class="plh-hd"><h2>Planilla de horarios</h2><button type="button" class="plh-x" data-pl="cerrar" aria-label="Cerrar">×</button></div>
-      <div class="plh-bar">${["JUMP", "ESPACIO"].map(c => `<button type="button" data-pl="club" data-v="${c}" aria-pressed="${PL.club === c}">${CLUB_LBL[c]}</button>`).join("")}</div>
+      <div class="plh-bar">${clubesVis().map(c => `<button type="button" data-pl="club" data-v="${c}" aria-pressed="${PL.club === c}">${CLUB_LBL[c]}</button>`).join("")}</div>
       <div class="plh-bar"><button type="button" data-pl="cat" data-v="" aria-pressed="${!PL.cat}">Todas</button>${cats.map(c => { const k = alDe(c).size; return `<button type="button" data-pl="cat" data-v="${esc(c)}" aria-pressed="${PL.cat === c}"${k ? "" : ' disabled style="opacity:.4"'}>${esc(capW(c))} <small>${k}</small></button>`; }).join("")}</div>
       <p class="plh-res">${conGente.length} turnos con gente · <b>${solos} con un solo alumno</b> · ${conGente.reduce((s, t) => s + t.al.length, 0)} lugares ocupados</p>${filtro}
       <div class="plh-ley"><span><i style="background:#FFF1E2"></i>Solo 1 alumno</span><span><i style="background:#EEF5EF"></i>Completo (${CUPO})</span><span><i style="background:#F8F5EF"></i>Vacío</span><span>Tocá un nombre para abrir su ficha</span></div>

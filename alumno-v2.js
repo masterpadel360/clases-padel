@@ -24,7 +24,7 @@
 
   const MESN = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
   const DC = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
-  const lugarTxt = c => c === "ESPACIO" ? "Espacio La 10" : "Jump";
+  const lugarTxt = c => lugarDe(c) === "ESPACIO" ? "Espacio La 10" : "Jump";
   const pelota = (cls = "") => `<span class="v2-pelota ${cls}" aria-hidden="true"><svg viewBox="0 0 100 100"><path d="M8 30 C 35 40, 35 60, 8 72"/><path d="M92 26 C 64 38, 64 62, 92 76"/></svg><span>Clases<br>de Pádel</span></span>`;
   const flecha = '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
   let selClase = null, detalleAbierto = false;
@@ -180,7 +180,7 @@
   function sumarDia() {
     const sol = (P.solic || []).slice().sort((x, y) => ((y.creado && y.creado.seconds) || 0) - ((x.creado && x.creado.seconds) || 0));
     const pen = sol.filter(s => s.estado === "pendiente"); const res = sol.filter(s => s.estado !== "pendiente");
-    const dTxt = s => `${DIAS_LARGO[s.dia].toLowerCase()} ${s.hora} · ${s.club === "ESPACIO" ? "Espacio" : "Jump"}`;
+    const dTxt = s => `${DIAS_LARGO[s.dia].toLowerCase()} ${s.hora} · ${lugarDe(s.club) === "ESPACIO" ? "Espacio" : "Jump"}`;
     const avisos = res.map(s => s.estado === "aprobado"
       ? `<div class="v2-sumar-res ok"><b>¡Listo! Sumaste los ${dTxt(s)}</b><span>${s.desde ? `Arrancás el ${fechaDM(s.desde)}.` : ""} Ya está en tus clases.</span><button data-pa="sumarVisto" data-id="${s.id}">Entendido</button></div>`
       : `<div class="v2-sumar-res"><b>Gabriel no pudo sumarte los ${dTxt(s)}</b><span>${s.motivo ? esc(s.motivo) : "Escribile y vemos otro horario."}</span><button data-pa="sumarVisto" data-id="${s.id}">Entendido</button></div>`).join("");
@@ -246,7 +246,7 @@
     return `<div class="tu ${ahora ? "ahora" : ""} ${paso ? "paso" : ""}" data-k="${t.club}|${t.hora}">
       <div class="tu-h"><span class="hr">${t.hora || "—"}</span>${ahora ? '<span class="vivo">Ahora</span>' : ""}</div>
       <div class="tu-c">
-        <div class="tu-top">${S.club ? "" : `<span class="tag ${t.club}">${t.club === "ESPACIO" ? "Espacio" : "Jump"}</span>`}
+        <div class="tu-top">${S.club ? "" : `<span class="tag ${t.club}">${CLUB_LBL[t.club] || t.club}</span>`}
           ${t.al.length ? `<button class="tu-cat" data-act="turnoCat" data-club="${t.club}" data-dia="${t.dia}" data-hora="${t.hora}">${t.nivel ? esc(nivelTxt(t.nivel)) : "+ Categoría"} ✎</button>` : (aj.rec.length ? "" : `<span class="tu-cat">Turno libre</span>`)}
           <span class="tu-cupo ${libresTot > 0 ? "" : "lleno"}"><span class="pts">${cupoHTML(vanTot)}</span>${libresTot > 0 ? `${libresTot} libre${libresTot > 1 ? "s" : ""}` : "Completo"}</span></div>
         <div class="tu-lista">${lista || '<span class="tu-vacio">Sin alumnos</span>'}</div>
@@ -272,7 +272,7 @@
   }
   function pintarSumar() {
     const d = isoDate(SU.f);
-    const club = SU.club === "ESPACIO" ? "Espacio" : "Jump";
+    const club = CLUB_LBL[SU.club] || SU.club;
     let cuerpo;
     if (SU.modo === "prueba") cuerpo = `
       <div class="seg" style="grid-template-columns:1fr 1fr;margin:0"><button class="seg-b" data-xa="suTipo" data-t="prueba" aria-pressed="${SU.tipo !== "invitado"}">Clase de prueba</button><button class="seg-b" data-xa="suTipo" data-t="invitado" aria-pressed="${SU.tipo === "invitado"}">Invitado</button></div>

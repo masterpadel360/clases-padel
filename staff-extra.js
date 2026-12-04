@@ -222,7 +222,7 @@ window.accionExtra = async (act, b, A) => {
     case "avisoVisto": { const id = b.dataset.av; S.vistos[id] = true; render(); try { await fdb.doc("avisos/" + id).update({ visto: true }); } catch (e) {} break; }
     case "avisosTodos": { const ids = S.avisos.filter(v => !v.visto).map(v => v.id); ids.forEach(id => S.vistos[id] = true); render();
       try { const bt = fdb.batch(); ids.forEach(id => bt.update(fdb.doc("avisos/" + id), { visto: true })); await bt.commit(); } catch (e) {} break; }
-    case "asRecApp": if (A) { S.asMarcas[`${A.id}|${b.dataset.hora}`] = "recuperando"; render(); if (await guardarAsist()) { toast(`${A.nombre} vino a recuperar`); avisarDueno(`${nomProfe()}: ${A.nombre} vino a recuperar`, `${diaTxt(S.asFecha)} ${b.dataset.hora} · ${S.asClub === "ESPACIO" ? "Espacio" : "Jump"}`); } } break;
+    case "asRecApp": if (A) { S.asMarcas[`${A.id}|${b.dataset.hora}`] = "recuperando"; render(); if (await guardarAsist()) { toast(`${A.nombre} vino a recuperar`); avisarDueno(`${nomProfe()}: ${A.nombre} vino a recuperar`, `${diaTxt(S.asFecha)} ${b.dataset.hora} · ${CLUB_LBL[S.asClub] || S.asClub}`); } } break;
     case "accesoCrear": if (A) openAcceso(A, "alumno"); break;
     case "accPruebaPago": if (A) { const v = !A.pruebaPagos; b.disabled = true;
       try { await fdb.doc("alumnos/" + A.id).set({ pruebaPagos: v ? true : firebase.firestore.FieldValue.delete() }, { merge: true }); if (v) A.pruebaPagos = true; else delete A.pruebaPagos; toast(v ? `${nombreCorto(A.nombre)} ya puede probar el pago de noviembre` : "Prueba desactivada"); closeSheet(); formAlumno(A); cargarHist(A); }
@@ -260,10 +260,10 @@ const inicioDeF = (f, h) => new Date(`${f}T${h}:00-03:00`).getTime();
 function cargarAusHTML(a) {
   if (!S.esOwner || a.activo === false) return ""; const l = proximasClases(a); if (!l.length) return "";
   return `<h3 class="fa2-sh" id="faAus">Avisó por WhatsApp que no viene</h3><div class="fa2-card fa2-aus">
-    <select id="ausSel" aria-label="Qué clase no viene">${l.map(c => `<option value="${c.f}|${c.h}|${c.club}">${fechaCorta(c.f)} · ${c.h}${c.club === "ESPACIO" ? " · Espacio" : " · Jump"}</option>`).join("")}</select>
+    <select id="ausSel" aria-label="Qué clase no viene">${l.map(c => `<option value="${c.f}|${c.h}|${c.club}">${fechaCorta(c.f)} · ${c.h} · ${CLUB_LBL[c.club] || c.club}</option>`).join("")}</select>
     <label class="fa2-chk" for="ausRec"><input type="checkbox" id="ausRec" checked><span class="fa2-box">${fi("check")}</span><span>Le queda para recuperar (avisó con tiempo)</span></label>
     <button type="button" class="fa2-b1" data-act="ausCargar" data-id="${a.id}">Cargar aviso</button>
-    <p class="fa2-hint">${fi("info")}<span>Como si avisara por la app: a ${a.club === "ESPACIO" ? "vos" : "Esteban"} le llega el aviso y el lugar se libera.</span></p></div>`;
+    <p class="fa2-hint">${fi("info")}<span>Como si avisara por la app: a ${deEsteban(a.club) ? "Esteban" : "vos"} le llega el aviso y el lugar se libera.</span></p></div>`;
 }
 async function cargarAusencia(a, f, h, club, conRec) {
   const hh = hhmmDe(h), id = `${a.id}_${f}_${hh}_ausencia`; const d = isoDate(f); const FV = firebase.firestore.FieldValue;

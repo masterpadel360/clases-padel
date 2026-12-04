@@ -4,7 +4,8 @@
 // El cálculo del primer mes (planNuevo) está igual en nuevo.js: si se cambia uno, cambiar el otro.
 import { libres, hhmm } from "./logica.mjs";
 
-const CLUB = { JUMP: "Jump", ESPACIO: "Espacio La 10" };
+const CLUB = { JUMP: "Jump", ESPACIO: "Espacio La 10", ESPACIO_E: "Espacio La 10" };
+const DE_ESTEBAN = ["JUMP", "ESPACIO_E"];
 const DIAS_PL = ["Domingos", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábados"];
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const plata = n => "$" + Math.round(Number(n) || 0).toLocaleString("es-AR");
@@ -46,7 +47,7 @@ export async function correrLanding({ db, admin, enviar, tokens, staff, profes, 
   const precio = Number(info.precioLanding) > 0 ? Number(info.precioLanding) : 25000, promo = Number(info.promoLanding) > 0 ? Number(info.promoLanding) : 0;
   const yaEnviado = async id => (await db.doc("recordatorios/" + id).get()).exists;
   const marcar = id => db.doc("recordatorios/" + id).set({ enviado: FV.serverTimestamp() });
-  const aStaff = async (msg, club) => { for (const uid of staff) await enviar(uid, msg); if (club === "JUMP") for (const uid of profes) await enviar(uid, msg); };
+  const aStaff = async (msg, club) => { for (const uid of staff) await enviar(uid, msg); if (DE_ESTEBAN.includes(club)) for (const uid of profes) await enviar(uid, msg); };
   const una = async (id, fn) => { if (await yaEnviado(id)) return; await fn(); await marcar(id); };
   const lead = (uid, datos) => db.doc("interesados/" + uid).set({ ...datos, actualizado: FV.serverTimestamp() }, { merge: true });
   const cuando = r => `${fechaTxt(r.fecha)} a las ${r.hora} · ${CLUB[r.club] || r.club}`;
@@ -87,7 +88,7 @@ export async function correrLanding({ db, admin, enviar, tokens, staff, profes, 
         // Gabriel la acaba de confirmar desde el panel: avisarle a la persona (y al profe si es en Jump).
         if (!v.avisado) {
           await enviar(uid, { title: "¡Tu primera clase está confirmada! 🎾", body: `${nom}, ${cuando(r)}. Si no te gusta, no pagás.`, tag: "nuevo-" + uid });
-          if (r.club === "JUMP") for (const p of profes) await enviar(p, { title: `🎾 Primera clase: ${v.nombre}`, body: `${cuando(r)} · nivel ${v.nivel || "?"} · viene a probar.`, tag: "nuevo-" + uid });
+          if (DE_ESTEBAN.includes(r.club)) for (const p of profes) await enviar(p, { title: `🎾 Primera clase: ${v.nombre}`, body: `${cuando(r)} · nivel ${v.nivel || "?"} · viene a probar.`, tag: "nuevo-" + uid });
           await d.ref.update({ avisado: FV.serverTimestamp() });
         }
         const falta = (inicio(r) - ahoraMs) / 60000;

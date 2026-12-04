@@ -6,7 +6,7 @@
 //    y del pago del mes (se paga del 1 al 14: avisos el 1, el 11, el 14 y el 15 si quedó vencido).
 // 4) Al profe de Jump: si a la noche le falta cargar asistencia u horas (y a la mañana si sigue faltando lo de ayer).
 import admin from "firebase-admin";
-import { esPaquete, venceDe, normalizar, igualRec, clasesDelDia, opcionesDelDia, libres, catsDe, catNorm, nivelCoincide, puntaAbierta, masUnaHora, sumarDias, diaSemana, hhmm, clubH, clubsDe, esFijo } from "./logica.mjs";
+import { esPaquete, lugaresDe, venceDe, normalizar, igualRec, clasesDelDia, opcionesDelDia, libres, catsDe, catNorm, nivelCoincide, puntaAbierta, masUnaHora, sumarDias, diaSemana, hhmm, clubH, clubsDe, esFijo } from "./logica.mjs";
 
 if (!process.env.FIREBASE_SA) { console.log("Falta el secreto FIREBASE_SA: no se envía nada."); process.exit(0); }
 admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SA)) });
@@ -14,7 +14,9 @@ const db = admin.firestore();
 const fcm = admin.messaging();
 const LINK = "https://masterpadel360.github.io/clases-padel/";
 const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
-const CLUB = { JUMP: "Jump", ESPACIO: "Espacio La 10" };
+const CLUB = { JUMP: "Jump", ESPACIO: "Espacio La 10", ESPACIO_E: "Espacio La 10" };
+// Turnos que da Esteban: Jump y sus clases en Espacio La 10 (ESPACIO_E). Para los alumnos es todo "Espacio La 10".
+const DE_ESTEBAN = ["JUMP", "ESPACIO_E"];
 const pad = n => String(n).padStart(2, "0");
 const ahora = new Date();
 const ar = new Date(ahora.getTime() - 3 * 3600e3); // hora de Córdoba en los campos UTC
@@ -168,7 +170,7 @@ if (nuevos.length) {
     }
     for (const uid of staff) await enviar(uid, { ...msg, tag: "aviso-" + lista[0].alumnoId });
     // A Esteban (profe de Jump) también le llega lo de sus turnos.
-    if (lista.some(v => v.club === "JUMP")) for (const uid of profes) await enviar(uid, { ...msg, tag: "aviso-" + lista[0].alumnoId });
+    if (lista.some(v => DE_ESTEBAN.includes(v.club))) for (const uid of profes) await enviar(uid, { ...msg, tag: "aviso-" + lista[0].alumnoId });
   }
   console.log(`Avisos notificados: ${nuevos.length}`);
 }
@@ -228,7 +230,7 @@ try {
           L.push({ f, hora: h.hora, club, e, fija: true });
         }
       }
-      for (const [k, mk] of Object.entries(asis)) { const [f, club] = k.split("_"); for (const [kk, e] of Object.entries(mk)) { const [id, h] = kk.split("|"); if (id === a.id && (e === "recuperando" || e === "vino") && !L.some(x => x.f === f && x.hora === h)) L.push({ f, hora: h, club, e: "vino", fija: false }); } }
+      for (const [k, mk] of Object.entries(asis)) { const f = k.slice(0, 10), club = k.slice(11); for (const [kk, e] of Object.entries(mk)) { const [id, h] = kk.split("|"); if (id === a.id && (e === "recuperando" || e === "vino") && !L.some(x => x.f === f && x.hora === h)) L.push({ f, hora: h, club, e: "vino", fija: false }); } }
       L.sort((x, y) => (x.f + x.hora).localeCompare(y.f + y.hora));
       const malas = []; for (let i = L.length - 1; i >= 0; i--) { const x = L[i]; if (x.e === "vino") break; if (x.fija && (x.e === "falto" || x.e === "aviso")) malas.push(x); }
       if (malas.length < 2 || malas[0].f < sumarDias(hoy, -7)) continue;
@@ -429,12 +431,14 @@ if (alumnosConApp.length) {
       // Los que avisaron por la app que no van (y no volvieron) no hace falta marcarlos.
       const avs = (await db.collection("avisos").where("fecha", "==", r.f).get()).docs.map(d => d.data());
       const avisoNoVa = (id, h) => avs.some(v => v.alumnoId === id && v.hora === h && v.tipo === "ausencia") && !avs.some(v => v.alumnoId === id && v.hora === h && v.tipo === "recupera");
-      alumnos.forEach(a => { if (a.inicio && a.inicio > r.f) return; (a.horarios || []).forEach(h => { if (h.dia === dow && clubH(a, h) === "JUMP" && !(h.desde && h.desde > r.f) && !avisoNoVa(a.id, h.hora)) (turnos[h.hora] = turnos[h.hora] || []).push(a.id); }); });
+      // Sus turnos: Jump y sus clases en Espacio (ESPACIO_E). Clave "club|hora".
+      alumnos.forEach(a => { if (a.inicio && a.inicio > r.f) return; (a.horarios || []).forEach(h => { const c = clubH(a, h); if (h.dia === dow && DE_ESTEBAN.includes(c) && !(h.desde && h.desde > r.f) && !avisoNoVa(a.id, h.hora)) (turnos[`${c}|${h.hora}`] = turnos[`${c}|${h.hora}`] || []).push(a.id); }); });
       if (!suspR) suspR = ((await db.doc("publico/suspendidas").get()).data() || {}).t || {};
       // Turnos suspendidos (lluvia o feriado) no cuentan: ese día no hay que cargar asistencia ni horas de esos turnos.
-      const horas = Object.keys(turnos).filter(h => !suspR[`JUMP|${r.f}|${h}`] && !suspR[`JUMP|${r.f}|*`]).sort(); if (!horas.length) { await ref.set({ enviado: admin.firestore.FieldValue.serverTimestamp(), nada: true }); continue; }
-      const marcas = ((await db.doc(`asistencia/${r.f}_JUMP`).get()).data() || {}).marcas || {};
-      const sinAsist = horas.filter(h => turnos[h].some(id => !marcas[`${id}|${h}`]));
+      const claves = Object.keys(turnos).filter(k => { const [c, h] = k.split("|"); return !suspR[`${c}|${r.f}|${h}`] && !suspR[`${c}|${r.f}|*`]; }).sort((x, y) => x.split("|")[1].localeCompare(y.split("|")[1]));
+      if (!claves.length) { await ref.set({ enviado: admin.firestore.FieldValue.serverTimestamp(), nada: true }); continue; }
+      const marcasDe = {}; for (const c of new Set(claves.map(k => k.split("|")[0]))) marcasDe[c] = ((await db.doc(`asistencia/${r.f}_${c}`).get()).data() || {}).marcas || {};
+      const sinAsist = claves.filter(k => { const [c, h] = k.split("|"); return turnos[k].some(id => !marcasDe[c][`${id}|${h}`]); }).map(k => { const [c, h] = k.split("|"); return c === "JUMP" ? h : `${h} (Espacio)`; });
       const sinHoras = !((((await db.doc("horas/" + uid).get()).data() || {}).dias || {})[r.f]);
       if (!sinAsist.length && !sinHoras) { await ref.set({ enviado: admin.firestore.FieldValue.serverTimestamp(), nada: true }); continue; }
       const falta = [sinAsist.length ? `la asistencia de ${sinAsist.length > 1 ? sinAsist.slice(0, -1).join(", ") + " y " + sinAsist[sinAsist.length - 1] : sinAsist[0]}` : "", sinHoras ? "las horas" : ""].filter(Boolean).join(" y ");
@@ -444,17 +448,18 @@ if (alumnosConApp.length) {
     }
   }
 }
-/* ---------- 4b) Al profe de Jump: 15 minutos antes de cada clase, quién viene ---------- */
-try {
+/* ---------- 4b) Al profe (Jump y sus clases en Espacio): 15 minutos antes de cada clase, quién viene ---------- */
+const CLUB_P = { JUMP: "Jump", ESPACIO_E: "Espacio" };
+for (const CJ of DE_ESTEBAN) try {
   const profesJ = Object.entries(tokens).filter(([, t]) => t.rol === "profe" && t.tokens && t.tokens.length).map(([uid]) => uid);
   const dowHoy = diaSemana(hoy);
   if (profesJ.length && dowHoy >= 1 && dowHoy <= 5) {
     const nowMs = ahora.getTime();
-    const avsHoy = (await db.collection("avisos").where("fecha", "==", hoy).get()).docs.map(d => d.data()).filter(v => v.club === "JUMP");
+    const avsHoy = (await db.collection("avisos").where("fecha", "==", hoy).get()).docs.map(d => d.data()).filter(v => v.club === CJ);
     const alumnosJ = (await db.collection("alumnos").get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.activo !== false && !(a.inicio && a.inicio > hoy));
     const susp = ((await db.doc("publico/suspendidas").get()).data() || {}).t || {};
-    const reemp = (await db.collection("reemplazos").where("fecha", "==", hoy).get()).docs.map(d => d.data()).filter(r => r.club === "JUMP");
-    const extras = (await db.collection("extras").where("fecha", "==", hoy).get()).docs.map(d => d.data()).filter(x => x.club === "JUMP");
+    const reemp = (await db.collection("reemplazos").where("fecha", "==", hoy).get()).docs.map(d => d.data()).filter(r => r.club === CJ);
+    const extras = (await db.collection("extras").where("fecha", "==", hoy).get()).docs.map(d => d.data()).filter(x => x.club === CJ);
     const nom0 = a => { const p = String(a.nombre || "").trim().split(/\s+/); return primerNombre(p[0]) + (p[1] ? " " + p[1][0].toUpperCase() + "." : ""); };
     // Alumnos nuevos (igual que en la app): si arranca del 1 al 14 es nuevo ese mes; si arranca después, hasta fin del mes siguiente.
     const arranque = a => a.antiguo ? "" : (a.inicio || "");
@@ -465,13 +470,13 @@ try {
     const listaY = l => l.length > 1 ? l.slice(0, -1).join(", ") + " y " + l[l.length - 1] : (l[0] || "");
     const turnos = {};
     const t = h => turnos[h] || (turnos[h] = { fijos: [], noVan: [], recs: [], otros: [] });
-    alumnosJ.forEach(a => (a.horarios || []).forEach(h => { if (Number(h.dia) === dowHoy && clubH(a, h) === "JUMP" && !(h.desde && h.desde > hoy)) t(h.hora).fijos.push(a); }));
+    alumnosJ.forEach(a => (a.horarios || []).forEach(h => { if (Number(h.dia) === dowHoy && clubH(a, h) === CJ && !(h.desde && h.desde > hoy)) t(h.hora).fijos.push(a); }));
     const porId = Object.fromEntries(alumnosJ.map(a => [a.id, a]));
     const tieneAv = (id, h, tipo) => avsHoy.some(v => v.alumnoId === id && v.hora === h && v.tipo === tipo);
     avsHoy.filter(v => v.tipo === "recupera" && !tieneAv(v.alumnoId, v.hora, "ausencia")).forEach(v => { const a = porId[v.alumnoId] || { nombre: v.nombre }; t(v.hora).recs.push(a); });
     extras.forEach(x => t(x.hora).otros.push((x.nombre || "Prueba") + (x.tipo === "invitado" ? " (invitado)" : " (prueba)")));
     for (const [hora, tt] of Object.entries(turnos)) {
-      if ((susp[`JUMP|${hoy}|${hora}`] || susp[`JUMP|${hoy}|*`])) continue;
+      if ((susp[`${CJ}|${hoy}|${hora}`] || susp[`${CJ}|${hoy}|*`])) continue;
       const empieza = inicioDe(hoy, hora).getTime(); const falta = (empieza - nowMs) / 60e3;
       if (falta > 20 || falta < -5) continue; // sale unos 15 min antes (el proceso corre cada 10 min)
       const vienen = [], noVan = [];
@@ -489,7 +494,7 @@ try {
         const ref = db.doc(`recordatorios/clase_${uid}_${hoy}_${hora.replace(":", "")}`);
         const nuevo = await db.runTransaction(async tx => { const s = await tx.get(ref); if (s.exists) return false; tx.set(ref, { enviado: admin.firestore.FieldValue.serverTimestamp() }); return true; });
         if (!nuevo) continue;
-        await enviar(uid, { title: `🎾 ${hora} · Clase en Jump (${total})`, body: partes.join(" · ").replace(/\.?$/, ".") + " Al terminar, marcá la asistencia.", tag: "clase-" + hoy + "-" + hora });
+        await enviar(uid, { title: `🎾 ${hora} · Clase en ${CLUB_P[CJ]} (${total})`, body: partes.join(" · ").replace(/\.?$/, ".") + " Al terminar, marcá la asistencia.", tag: "clase-" + hoy + "-" + hora });
         console.log(`Aviso de clase al profe: ${hora} (${total})`);
       }
     }
@@ -498,8 +503,8 @@ try {
     {
       const cuenta = hora => { const tt = turnos[hora]; let n = tt.recs.length + tt.otros.length;
         tt.fijos.forEach(a => { if (!(tieneAv(a.id, hora, "ausencia") && !tieneAv(a.id, hora, "recupera")) || reemp.some(x => x.alumnoId === a.id && x.hora === hora)) n++; }); return n; };
-      const conFijos = Object.keys(turnos).filter(h => turnos[h].fijos.length && !(susp[`JUMP|${hoy}|${h}`] || susp[`JUMP|${hoy}|*`])).sort();
-      const conClase = Object.keys(turnos).filter(h => !(susp[`JUMP|${hoy}|${h}`] || susp[`JUMP|${hoy}|*`]) && cuenta(h) > 0).sort();
+      const conFijos = Object.keys(turnos).filter(h => turnos[h].fijos.length && !(susp[`${CJ}|${hoy}|${h}`] || susp[`${CJ}|${hoy}|*`])).sort();
+      const conClase = Object.keys(turnos).filter(h => !(susp[`${CJ}|${hoy}|${h}`] || susp[`${CJ}|${hoy}|*`]) && cuenta(h) > 0).sort();
       for (const hora of conFijos) {
         if (inicioDe(hoy, hora).getTime() <= nowMs) continue;
         const vacio = cuenta(hora) === 0;
@@ -509,16 +514,16 @@ try {
           if (vacio && !estaba) {
             const quienes = turnos[hora].fijos.map(nom0); const todos = quienes.length > 1 ? `los ${quienes.length === 2 ? "dos" : quienes.length}` : quienes[0];
             let extra = "";
-            if (!conClase.length) extra = " Hoy no te queda ninguna clase en Jump.";
+            if (!conClase.length) extra = " Hoy no te queda ninguna clase en ${CLUB_P[CJ]}.";
             else if (hora > conClase[conClase.length - 1]) extra = ` Hoy terminás antes: tu última clase es a las ${conClase[conClase.length - 1]} (terminás ${masUnaHora(conClase[conClase.length - 1]) || ""}).`;
             else if (hora < conClase[0]) extra = ` Hoy empezás más tarde: tu primera clase es a las ${conClase[0]}.`;
             else extra = " Te queda ese hueco libre.";
-            await enviar(uid, { title: quienes.length > 1 ? `🔕 Se bajaron ${todos} de las ${hora}` : `🔕 Sin clase a las ${hora}`, body: `${quienes.length > 1 ? `Se bajaron ${todos} (${listaY(quienes)})` : `Se bajó ${todos}`}: hoy a las ${hora} no hay clase en Jump.${extra}`, tag: "vacio-" + hoy + "-" + hora });
+            await enviar(uid, { title: quienes.length > 1 ? `🔕 Se bajaron ${todos} de las ${hora}` : `🔕 Sin clase a las ${hora}`, body: `${quienes.length > 1 ? `Se bajaron ${todos} (${listaY(quienes)})` : `Se bajó ${todos}`}: hoy a las ${hora} no hay clase en ${CLUB_P[CJ]}.${extra}`, tag: "vacio-" + hoy + "-" + hora });
             await ref.set({ vacio: true, enviado: admin.firestore.FieldValue.serverTimestamp() });
             console.log(`Turno vacío avisado al profe: ${hora}`);
           } else if (!vacio && estaba) {
             const tt = turnos[hora]; const van = [...tt.recs.map(nom), ...tt.otros, ...tt.fijos.filter(a => !(tieneAv(a.id, hora, "ausencia") && !tieneAv(a.id, hora, "recupera"))).map(nom)];
-            await enviar(uid, { title: `🎾 Vuelve a haber clase a las ${hora}`, body: `Hoy a las ${hora} en Jump viene${van.length > 1 ? "n" : ""} ${listaY(van)}.`, tag: "vacio-" + hoy + "-" + hora });
+            await enviar(uid, { title: `🎾 Vuelve a haber clase a las ${hora}`, body: `Hoy a las ${hora} en ${CLUB_P[CJ]} viene${van.length > 1 ? "n" : ""} ${listaY(van)}.`, tag: "vacio-" + hoy + "-" + hora });
             await ref.set({ vacio: false, enviado: admin.firestore.FieldValue.serverTimestamp() });
           }
         }
@@ -529,14 +534,14 @@ try {
     if (horaJ >= 10 && horaJ < 16) {
       const cuantos = hora => { const tt = turnos[hora]; let n = tt.recs.length + tt.otros.length;
         tt.fijos.forEach(a => { if (!(tieneAv(a.id, hora, "ausencia") && !tieneAv(a.id, hora, "recupera")) || reemp.some(x => x.alumnoId === a.id && x.hora === hora)) n++; }); return n; };
-      const horas = Object.keys(turnos).filter(h => !(susp[`JUMP|${hoy}|${h}`] || susp[`JUMP|${hoy}|*`]) && cuantos(h) > 0).sort();
+      const horas = Object.keys(turnos).filter(h => !(susp[`${CJ}|${hoy}|${h}`] || susp[`${CJ}|${hoy}|*`]) && cuantos(h) > 0).sort();
       for (const uid of profesJ) {
-        const ref = db.doc(`recordatorios/jornada_${uid}_${hoy}`);
+        const ref = db.doc(`recordatorios/jornada_${uid}_${hoy}${CJ === "JUMP" ? "" : "_" + CJ}`);
         const nuevo = await db.runTransaction(async tx => { const s = await tx.get(ref); if (s.exists) return false; tx.set(ref, { enviado: admin.firestore.FieldValue.serverTimestamp(), horas }); return true; });
         if (!nuevo || !horas.length) continue;
         const fin = masUnaHora(horas[horas.length - 1]) || horas[horas.length - 1];
         const nuevos = []; horas.forEach(h => turnos[h].fijos.forEach(a => { const e = etiquetaNuevo(a); if (e && !(tieneAv(a.id, h, "ausencia") && !tieneAv(a.id, h, "recupera"))) nuevos.push(`${nom0(a)} a las ${h}${e.includes("1ª") ? " (primera clase)" : ""}`); }));
-        await enviar(uid, { title: `🎾 Hoy trabajás en Jump · ${horas[0]} a ${fin}`, body: `${horas.length} clase${horas.length > 1 ? "s" : ""}: ${listaY(horas)}.${nuevos.length ? ` Alumnos nuevos: ${listaY(nuevos)}.` : ""} Si se suma una clase nueva, te avisamos.`, tag: "jornada-" + hoy });
+        await enviar(uid, { title: `🎾 Hoy trabajás en ${CLUB_P[CJ]} · ${horas[0]} a ${fin}`, body: `${horas.length} clase${horas.length > 1 ? "s" : ""}: ${listaY(horas)}.${nuevos.length ? ` Alumnos nuevos: ${listaY(nuevos)}.` : ""} Si se suma una clase nueva, te avisamos.`, tag: "jornada-" + hoy });
         console.log(`Jornada al profe: ${horas.join(", ")}`);
       }
     }
@@ -561,7 +566,7 @@ try {
       const cupoDoc = (await db.doc(`cupos/${v.club}_${v.fecha}_${hhmm(v.hora)}`).get()).data() || {};
       if (!((cupoDoc.rec || 0) - (cupoDoc.aus || 0) > 0)) continue;
       // Al profe (y a Gabriel): tiene que ir a esa hora, que antes estaba vacía.
-      for (const p of profesP) if (p.rol === "dueño" || v.club === "JUMP")
+      for (const p of profesP) if (p.rol === "dueño" || DE_ESTEBAN.includes(v.club))
         await enviar(p.uid, { title: `⚠️ Nueva clase ${fechaTxt(v.fecha)} a las ${v.hora}`, body: `${primerNombre(v.nombre)} reservó para recuperar en ${CLUB[v.club] || v.club} en un horario que estaba vacío. Ese día hay clase a las ${v.hora}.`, tag: "punta-" + d.id });
       // A los alumnos de ese nivel que tienen clases para recuperar: se abrió un lugar.
       if (!alumnosP) alumnosP = (await db.collection("alumnos").get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(a => a.activo !== false);
@@ -571,7 +576,7 @@ try {
       const nivel = cupoDoc.nivel || "";
       let n = 0;
       for (const a of alumnosP) {
-        if (a.id === v.alumnoId || !porAlP[a.id] || !clubsDe(a).has(v.club)) continue;
+        if (a.id === v.alumnoId || !porAlP[a.id] || !lugaresDe(a).has(v.club)) continue;
         const cats = catsDe(a); if (nivel && cats.size && !nivelCoincide(nivel, cats)) continue;
         if (esFijo(a, v.club, v.fecha, v.hora) || avsDia.some(x => x.alumnoId === a.id && x.hora === v.hora && x.tipo === "recupera")) continue;
         const r = normalizar(a, hoy); if (!r.recuperar || !Object.keys(r.recVence).some(k => k >= v.fecha)) continue;

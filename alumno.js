@@ -173,7 +173,7 @@ const anticipacionMs = punta => (punta ? 3 * 60 : 10) * 60 * 1000;
 function opcionesRec() {
   const a = P.a; if (!a) return [];
   const bk = recAl(); if (!bk.length) return []; const hasta = bk[bk.length - 1].vence;
-  const mios = new Set((a.horarios || []).map(h => `${clubH(a, h)}|${h.dia}|${h.hora}`)); const cats = catsDe(a); const cl = clubsDe(a);
+  const mios = new Set((a.horarios || []).map(h => `${clubH(a, h)}|${h.dia}|${h.hora}`)); const cats = catsDe(a); const cl = lugaresDe(a);
   const out = [];
   for (let i = 0; i < 40; i++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i); const f = toISO(d); if (f > hasta) break;
@@ -266,7 +266,7 @@ function renderPortal() {
   const tel = P.info.telGabriel; const wa = tel ? waURL(tel, `Hola Gabi! Soy ${a.nombre}.`) : "";
   v.innerHTML = P.tab === "ausencias" ? vAusencias(a, wa) : P.tab === "pagos" ? vPagos(a, wa) : vInicio(a, wa);
 }
-const clubTxt = c => c === "ESPACIO" ? "Espacio" : "Jump";
+const clubTxt = c => lugarDe(c) === "ESPACIO" ? "Espacio" : "Jump"; // para el alumno, "Espacio · Esteban" es Espacio
 
 function claseHTML(c, marcas) { const rp = P.reemp[`${c.fecha}|${c.hora}`]; const d = isoDate(c.fecha); const pasada = inicioDe(c.fecha, c.hora).getTime() < Date.now(); const est = marcas[`${c.fecha}|${c.hora}`]; const e = est && EST_AL[est];
   return `<div class="slot" style="grid-template-columns:70px 1fr auto;align-items:center;${pasada ? "opacity:.6" : ""}"><div class="side"><div class="h num" style="font-size:24px">${c.hora}</div></div>
@@ -516,7 +516,7 @@ async function guardarReemplazo(b) {
 function opcionesSumar() {
   const a = P.a; if (!a) return [];
   const mios = new Set((a.horarios || []).map(h => `${clubH(a, h)}|${h.dia}|${h.hora}`)); const misDias = new Set((a.horarios || []).map(h => h.dia));
-  const cats = catsDe(a); const cl = clubsDe(a); const out = [];
+  const cats = catsDe(a); const cl = lugaresDe(a); const out = [];
   Object.entries(P.turnos || {}).forEach(([k, t]) => { const [club, dia, hora] = k.split("|"); const d = Number(dia);
     if (!cl.has(club) || mios.has(k) || misDias.has(d)) return;
     if (cats.size && !nivelCoincide(t.nivel, cats)) return;
@@ -526,13 +526,13 @@ function opcionesSumar() {
 function abrirSumar() {
   const ops = opcionesSumar(); const a = P.a; const pc = precioEn ? precioEn(a, mesKey(now)) : a.precioClase;
   openSheet(`<div style="display:grid;gap:6px"><h2 class="disp">Sumá un día más</h2><p class="small" style="margin:0">Elegí el horario que te gustaría sumar. A Gabriel le llega tu pedido y, cuando lo confirma, arrancás ese día todas las semanas.${pc ? ` Cada clase más suma <b>${money(pc)}</b> a tu cuota.` : ""}</p></div>
-    ${ops.length ? `<div class="list">${ops.map(o => `<button class="row" style="width:100%;background:none;border:0;text-align:left" data-pa="sumarElegir" data-c="${o.club}" data-d="${o.dia}" data-h="${o.hora}" data-n="${esc(o.nivel)}"><span class="main"><span class="name">${DIAS_LARGO[o.dia]} ${o.hora}</span><span class="meta"><span class="tag ${o.club}">${o.club === "ESPACIO" ? "Espacio" : "Jump"}</span><span style="color:var(--ok)">${o.lib} lugar${o.lib === 1 ? "" : "es"}</span></span></span><span class="small" style="font-weight:700">Elegir ›</span></button>`).join("")}</div>`
+    ${ops.length ? `<div class="list">${ops.map(o => `<button class="row" style="width:100%;background:none;border:0;text-align:left" data-pa="sumarElegir" data-c="${o.club}" data-d="${o.dia}" data-h="${o.hora}" data-n="${esc(o.nivel)}"><span class="main"><span class="name">${DIAS_LARGO[o.dia]} ${o.hora}</span><span class="meta"><span class="tag ${lugarDe(o.club)}">${lugarDe(o.club) === "ESPACIO" ? "Espacio" : "Jump"}</span><span style="color:var(--ok)">${o.lib} lugar${o.lib === 1 ? "" : "es"}</span></span></span><span class="small" style="font-weight:700">Elegir ›</span></button>`).join("")}</div>`
       : `<div class="empty">Ahora no hay lugares libres de tu nivel en otros días. Escribile a Gabriel y te avisa cuando se libere uno.</div>`}
     <div class="btns"><span></span><button class="btn sec2" data-pa="cerrar">Cerrar</button></div>`);
 }
 async function pedirSumar(b) {
   const a = P.a; const { c, d, h, n } = b.dataset; const dia = Number(d);
-  confirmar(`¿Sumás los ${DIAS_LARGO[dia].toLowerCase()} ${h}?`, `En ${c === "ESPACIO" ? "Espacio La 10" : "Jump"}. Le mandamos el pedido a Gabriel y te avisamos cuando lo confirme.`, "Pedir este día", async () => {
+  confirmar(`¿Sumás los ${DIAS_LARGO[dia].toLowerCase()} ${h}?`, `En ${lugarDe(c) === "ESPACIO" ? "Espacio La 10" : "Jump"}. Le mandamos el pedido a Gabriel y te avisamos cuando lo confirme.`, "Pedir este día", async () => {
     try { const sr = fdb.doc(`solicitudes/${a.id}_${c}_${dia}_${hhmmDe(h)}`); const ss = await conTope(sr.get(), 5000); if (ss && ss.exists && ss.data().estado !== "pendiente") await conTope(sr.delete(), 5000); } catch (e) {}
     await conTope(fdb.doc(`solicitudes/${a.id}_${c}_${dia}_${hhmmDe(h)}`).set({ alumnoId: a.id, nombre: a.nombre || "", club: c, dia, hora: h, nivel: n || "", estado: "pendiente", notificado: false, creado: firebase.firestore.FieldValue.serverTimestamp() }));
     return { titulo: "¡Pedido enviado!" }; });
@@ -617,7 +617,7 @@ async function reservarRec(fecha, hora, clubElegido, ctx) {
    No descuenta clases para recuperar: se cobra una clase más en la cuota del mes siguiente. */
 function opcionesExtra(dias = 8) {
   const a = P.a; if (!a) return [];
-  const mios = new Set((a.horarios || []).map(h => `${clubH(a, h)}|${h.dia}|${h.hora}`)); const cats = catsDe(a); const cl = clubsDe(a); const out = [];
+  const mios = new Set((a.horarios || []).map(h => `${clubH(a, h)}|${h.dia}|${h.hora}`)); const cats = catsDe(a); const cl = lugaresDe(a); const out = [];
   for (let i = 0; i < dias; i++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i); const f = toISO(d);
     Object.entries(P.turnos).forEach(([k, t]) => {
@@ -863,7 +863,7 @@ function descargarCalendario() {
   const DIAS_ICS = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
   const stamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
   const ev = (a.horarios || []).map((h, i) => {
-    const lugar = clubH(a, h) === "ESPACIO" ? "Espacio La 10" : "Jump";
+    const lugar = lugarDe(clubH(a, h)) === "ESPACIO" ? "Espacio La 10" : "Jump";
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate()); for (let i = 0; i < 7 && d.getDay() !== Number(h.dia); i++) d.setDate(d.getDate() + 1);
     const [hh, mm] = h.hora.split(":").map(Number); const ini = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}T${p2(hh)}${p2(mm)}00`;
     const fin = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}T${p2(Math.min(hh + 1, 23))}${p2(hh + 1 > 23 ? 59 : mm)}00`;

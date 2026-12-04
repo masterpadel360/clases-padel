@@ -45,6 +45,8 @@ export const nivelCoincide = (n, cats) => nivelesDe(n).some(c => cats.has(c));
 export function catsDe(a) { const s = new Set(nivelesDe(a.categoria)); if (!s.size) (a.horarios || []).forEach(h => nivelesDe(h.nivel).forEach(c => s.add(c))); return s; }
 export const clubH = (a, h) => (h && h.club) || a.club || "JUMP";
 export const clubsDe = a => { const s = new Set((a.horarios || []).map(h => clubH(a, h))); if (!s.size && a.club) s.add(a.club); return s; };
+// Dónde puede recuperar: sus clubes; Espacio y "Espacio · Esteban" (ESPACIO_E) son el mismo lugar.
+export const lugaresDe = a => { const s = new Set(clubsDe(a)); if (s.has("ESPACIO") || s.has("ESPACIO_E")) { s.add("ESPACIO"); s.add("ESPACIO_E"); } return s; };
 export const hhmm = h => String(h || "").replace(":", "");
 export const masUnaHora = h => { const [hh, mm] = h.split(":").map(Number); return hh >= 23 ? null : `${pad(hh + 1)}:${pad(mm)}`; };
 
@@ -69,7 +71,7 @@ export function libres(turnos, cupos, cupo, club, f, hora) {
 export const puntaAbierta = (cupos, club, f, hora) => { const c = cupos[`${club}_${f}_${hhmm(hora)}`] || {}; return (c.rec || 0) - (c.aus || 0) > 0; };
 // Turnos de ese día donde el alumno puede recuperar: sus clubes, su categoría, con lugar, que no sean los suyos.
 export function opcionesDelDia(a, f, turnos, cupos, cupo, avisos, desdeMs) {
-  const dow = diaSemana(f); const cats = catsDe(a); const cl = clubsDe(a);
+  const dow = diaSemana(f); const cats = catsDe(a); const cl = lugaresDe(a);
   const mios = new Set((a.horarios || []).map(h => `${clubH(a, h)}|${h.dia}|${h.hora}`));
   const out = [];
   Object.entries(turnos).forEach(([k, t]) => {
