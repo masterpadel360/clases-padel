@@ -70,18 +70,23 @@
     if (!cl.length) return "";
     const mk = cl[0].fecha.slice(0, 7);
     const est = cl.map(c => estadoClase(c, marcas, proxKey));
-    const fui = est.filter(e => e === "fui").length, fal = est.filter(e => e === "falta").length, q = est.filter(e => e === "prox" || e === "luego").length;
+    // Se cuentan solo sus clases fijas del mes. Las recuperaciones (clases que debía de antes) y las extra se ven en la grilla, aparte.
+    const fija = cl.map(c => c.tipo === "fija"); const estF = est.filter((e, i) => fija[i]);
+    const fui = estF.filter(e => e === "fui").length, fal = estF.filter(e => e === "falta").length, q = estF.filter(e => e === "prox" || e === "luego").length;
+    const nRec = cl.filter((c, i) => !fija[i] && !c.extra && est[i] === "fui").length, nExtra = cl.filter((c, i) => !fija[i] && c.extra && est[i] === "fui").length;
     if (selClase === null || selClase >= cl.length) { const i = est.indexOf("prox"); selClase = i >= 0 ? i : 0; }
     const TG = { fui: "Fuiste", falta: "Falta", susp: "Suspendida", prox: "Próxima", luego: "", pasada: "" };
-    const tot = pq ? paqClases(a) : cl.length, usadas = pq ? Number(a.paquete.usadas) || fui : fui;
+    const tg = (c, e) => !fija[cl.indexOf(c)] && e === "fui" ? (c.extra ? "Extra" : "Recuperaste") : !fija[cl.indexOf(c)] && (e === "luego" || e === "prox") ? (c.extra ? "Extra" : "Recupera") : (TG[e] || "&nbsp;");
+    const tot = pq ? paqClases(a) : estF.length, usadas = pq ? Number(a.paquete.usadas) || fui : fui;
+    const aparte = [nRec ? `+${nRec} recuperada${nRec > 1 ? "s" : ""}` : "", nExtra ? `+${nExtra} extra` : ""].filter(Boolean).join(" · ");
     return `<section class="v2-sec"><div class="v2-head"><h2>Tus clases</h2><span class="k">${pq ? `Paquete desde el ${fechaDM(a.paquete.desde)}` : MESN[Number(mk.slice(5, 7)) - 1]}</span></div>
       <div class="v2-caja v2-clases">
         <div class="v2-prog-top"><span class="v2-prog-n">${usadas}</span><span class="k">de ${tot} clases${pq ? " del paquete" : ""}</span></div>
         <div class="v2-prog" style="--n:${tot}"><div class="v2-prog-fill" style="width:${tot ? Math.min(1, usadas / tot) * 100 : 0}%"></div></div>
-        <div class="v2-prog-pie"><span>${fal ? `<i></i>${fal} ${fal === 1 ? "falta" : "faltas"} este mes` : "¡Vas al día!"}</span><button type="button" class="v2-ver" data-pa="v2ver" aria-expanded="${detalleAbierto}">${detalleAbierto ? "Ocultar" : "Ver detalle"} <span>›</span></button></div>
+        <div class="v2-prog-pie"><span>${fal ? `<i></i>${fal} ${fal === 1 ? "falta" : "faltas"} este mes` : "¡Vas al día!"}${aparte ? ` · ${aparte}` : ""}</span><button type="button" class="v2-ver" data-pa="v2ver" aria-expanded="${detalleAbierto}">${detalleAbierto ? "Ocultar" : "Ver detalle"} <span>›</span></button></div>
         <div class="v2-despl ${detalleAbierto ? "abierto" : ""}"><div class="v2-despl-in">
           <div class="v2-cuenta"><b class="fui">${fui}</b><span class="k">fuiste</span><i></i><b class="falta">${fal}</b><span class="k">${fal === 1 ? "falta" : "faltas"}</span><i></i><b>${q}</b><span class="k">quedan</span></div>
-          <div class="v2-grilla">${cl.map((c, i) => { const d = isoDate(c.fecha); return `<button type="button" class="v2-dia ${est[i]}${i === selClase ? " sel" : ""}" data-pa="v2dia" data-i="${i}"><span class="dn">${DC[d.getDay()]}</span><span class="dd">${d.getDate()}</span><span class="tg">${TG[est[i]] || "&nbsp;"}</span></button>`; }).join("")}</div>
+          <div class="v2-grilla">${cl.map((c, i) => { const d = isoDate(c.fecha); return `<button type="button" class="v2-dia ${est[i]}${i === selClase ? " sel" : ""}" data-pa="v2dia" data-i="${i}"><span class="dn">${DC[d.getDay()]}</span><span class="dd">${d.getDate()}</span><span class="tg">${tg(c, est[i])}</span></button>`; }).join("")}</div>
           <div class="v2-detalle">${detalleClase(cl[selClase], est[selClase])}</div>
         </div></div>
       </div></section>`;
@@ -364,7 +369,8 @@
     // Paquete: "Tu asistencia" cuenta desde que arrancó el paquete, no por mes.
     const pqA = esPaquete(a), desdeA = pqA ? (a.paquete.desde || "") : "";
     const asis = misAsistencias(); const mes = mesKey(now); const asMes = pqA ? asis.filter(x => x.fecha >= desdeA) : asis.filter(x => x.fecha.startsWith(mes));
-    const fui = asMes.filter(x => x.estado === "vino" || x.estado === "recuperando").length, fal = asMes.filter(x => x.estado === "falto").length;
+    // Las recuperaciones van aparte: son clases que debía de antes, no del mes.
+    const fui = asMes.filter(x => x.estado === "vino").length, recA = asMes.filter(x => x.estado === "recuperando").length, fal = asMes.filter(x => x.estado === "falto").length;
     return `<div class="v2">${cabecera(a, estPago(a, mes))}${avisosArriba(a, "ausencias")}
       <section class="v2-sec"><div class="v2-head"><h2>No puedo ir</h2><span class="k">Próximas 3 semanas</span></div>
         ${prox.length ? `<div class="v2-fichas">${prox.map(fichaClase).join("")}</div>` : `<div class="v2-vacio">No tenés clases en las próximas 3 semanas.</div>`}
@@ -391,7 +397,7 @@
       </section>` : ""}
       <section class="v2-sec"><div class="v2-head"><h2>Tu asistencia</h2><span class="k">${pqA ? `Paquete desde el ${fechaDM(desdeA)}` : MESN[now.getMonth()]}</span></div>
         <div class="v2-caja">
-          <div class="v2-cuenta"><b class="fui">${fui}</b><span class="k">${pqA ? `de ${paqClases(a)} del paquete` : fui === 1 ? "clase" : "clases"}</span><i></i><b class="falta">${fal}</b><span class="k">${fal === 1 ? "falta" : "faltas"}</span></div>
+          <div class="v2-cuenta"><b class="fui">${fui}</b><span class="k">${pqA ? `de ${paqClases(a)} del paquete` : fui === 1 ? "clase" : "clases"}</span>${recA ? `<i></i><b>${recA}</b><span class="k">${recA === 1 ? "recuperada" : "recuperadas"}</span>` : ""}<i></i><b class="falta">${fal}</b><span class="k">${fal === 1 ? "falta" : "faltas"}</span></div>
           ${asis.length ? `<div class="v2-asis">${asis.slice(0, 20).map(x => { const d = isoDate(x.fecha); const e = ESTV[x.estado] || [x.estado, ""];
             return `<div class="v2-asis-f"><span class="pt ${e[1]}"></span><span class="f">${DC[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} · ${x.hora}</span><span class="e ${e[1]}">${e[0]}${pqA && x.fecha < desdeA ? " · paquete anterior" : ""}</span></div>`; }).join("")}</div>`
             : `<p class="v2-sub" style="margin-top:10px">Todavía no hay asistencias cargadas.</p>`}
