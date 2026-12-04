@@ -361,7 +361,9 @@
   window.vAusencias = function (a, wa) {
     const prox = misClases(21).filter(c => inicioDe(c.fecha, c.hora).getTime() > Date.now());
     const av = P.avisos.filter(v => v.tipo === "ausencia" && v.fecha >= hoyISO && !esVuelta(v.fecha, v.hora) && inicioDe(v.fecha, v.hora).getTime() > Date.now()).sort((x, y) => (x.fecha + x.hora).localeCompare(y.fecha + y.hora));
-    const asis = misAsistencias(); const mes = mesKey(now); const asMes = asis.filter(x => x.fecha.startsWith(mes));
+    // Paquete: "Tu asistencia" cuenta desde que arrancó el paquete, no por mes.
+    const pqA = esPaquete(a), desdeA = pqA ? (a.paquete.desde || "") : "";
+    const asis = misAsistencias(); const mes = mesKey(now); const asMes = pqA ? asis.filter(x => x.fecha >= desdeA) : asis.filter(x => x.fecha.startsWith(mes));
     const fui = asMes.filter(x => x.estado === "vino" || x.estado === "recuperando").length, fal = asMes.filter(x => x.estado === "falto").length;
     return `<div class="v2">${cabecera(a, estPago(a, mes))}${avisosArriba(a, "ausencias")}
       <section class="v2-sec"><div class="v2-head"><h2>No puedo ir</h2><span class="k">Próximas 3 semanas</span></div>
@@ -387,11 +389,11 @@
             <div class="v2-ficha-acc">${puede ? `<button class="v2-mini" data-pa="vuelvo" data-f="${v.fecha}" data-h="${v.hora}" data-c="${v.club}">Al final voy</button>` : ""}</div></div>`; }).join("")}</div>
         <p class="v2-sub">Podés volver atrás <b>una sola vez</b>, hasta 24 h antes y si tu lugar sigue libre.${wa ? ` ¿Otro caso? <a href="${waURL(P.info.telGabriel, `Hola Gabi! Soy ${a.nombre}. Avisé que no iba pero al final sí puedo ir. ¿Me lo corregís en la app?`)}" target="_blank" rel="noopener">Escribile a Gabriel</a>.` : ""}</p>
       </section>` : ""}
-      <section class="v2-sec"><div class="v2-head"><h2>Tu asistencia</h2><span class="k">${MESN[now.getMonth()]}</span></div>
+      <section class="v2-sec"><div class="v2-head"><h2>Tu asistencia</h2><span class="k">${pqA ? `Paquete desde el ${fechaDM(desdeA)}` : MESN[now.getMonth()]}</span></div>
         <div class="v2-caja">
-          <div class="v2-cuenta"><b class="fui">${fui}</b><span class="k">${fui === 1 ? "clase" : "clases"}</span><i></i><b class="falta">${fal}</b><span class="k">${fal === 1 ? "falta" : "faltas"}</span></div>
+          <div class="v2-cuenta"><b class="fui">${fui}</b><span class="k">${pqA ? `de ${paqClases(a)} del paquete` : fui === 1 ? "clase" : "clases"}</span><i></i><b class="falta">${fal}</b><span class="k">${fal === 1 ? "falta" : "faltas"}</span></div>
           ${asis.length ? `<div class="v2-asis">${asis.slice(0, 20).map(x => { const d = isoDate(x.fecha); const e = ESTV[x.estado] || [x.estado, ""];
-            return `<div class="v2-asis-f"><span class="pt ${e[1]}"></span><span class="f">${DC[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} · ${x.hora}</span><span class="e ${e[1]}">${e[0]}</span></div>`; }).join("")}</div>`
+            return `<div class="v2-asis-f"><span class="pt ${e[1]}"></span><span class="f">${DC[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} · ${x.hora}</span><span class="e ${e[1]}">${e[0]}${pqA && x.fecha < desdeA ? " · paquete anterior" : ""}</span></div>`; }).join("")}</div>`
             : `<p class="v2-sub" style="margin-top:10px">Todavía no hay asistencias cargadas.</p>`}
         </div>
       </section>
