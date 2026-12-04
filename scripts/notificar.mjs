@@ -204,6 +204,44 @@ try {
   await correrLanding({ db, admin, enviar, tokens, staff, profes, hoy, ahora, fechaTxt, primerNombre });
 } catch (e) { console.log("Página:", e && e.message); }
 
+/* ---------- 1d) Faltas seguidas: aviso a Gabriel cuando un alumno suma 2 o más (Jump o Espacio) ----------
+   Mismo criterio que "Se están yendo" en el panel: cuenta faltas sin avisar y avisadas desde la última vez que vino
+   (vino a su clase o a recuperar). Las clases sin asistencia tomada y las suspendidas no cuentan. Una vez por racha. */
+try {
+  const hAR = ar.getUTCHours();
+  if (hAR >= 9 && hAR < 22 && staff.length) {
+    let d0 = sumarDias(hoy, -42); if (d0 < "2026-11-01") d0 = "2026-11-01";
+    const asis = {}; (await db.collection("asistencia").where("fecha", ">=", d0).get()).docs.forEach(x => { const v = x.data(); asis[`${v.fecha}_${v.club}`] = v.marcas || {}; });
+    const avs = (await db.collection("avisos").where("fecha", ">=", d0).get()).docs.map(x => x.data()).filter(v => v.tipo === "ausencia");
+    const suspT = ((await db.doc("publico/suspendidas").get()).data() || {}).t || {};
+    const als = (await db.collection("alumnos").get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(a => a.activo !== false);
+    for (const a of als) {
+      const L = [];
+      for (let f = d0; f <= hoy; f = sumarDias(f, 1)) {
+        if (a.inicio && a.inicio > f) continue; const dow = diaSemana(f);
+        for (const h of (a.horarios || [])) {
+          if (Number(h.dia) !== dow || (h.desde && h.desde > f)) continue; const club = clubH(a, h);
+          if (inicioDe(f, h.hora).getTime() + 3600e3 > ahora.getTime()) continue;
+          const mk = (asis[`${f}_${club}`] || {})[`${a.id}|${h.hora}`];
+          let e = mk === "vino" || mk === "recuperando" ? "vino" : mk === "falto" ? "falto" : mk === "recupera" ? "aviso" : mk === "lluvia" ? "susp" : null;
+          if (!e) e = suspT[`${club}|${f}|${h.hora}`] || suspT[`${club}|${f}|*`] ? "susp" : avs.some(v => v.alumnoId === a.id && v.fecha === f && v.hora === h.hora) ? "aviso" : "sin";
+          L.push({ f, hora: h.hora, club, e, fija: true });
+        }
+      }
+      for (const [k, mk] of Object.entries(asis)) { const [f, club] = k.split("_"); for (const [kk, e] of Object.entries(mk)) { const [id, h] = kk.split("|"); if (id === a.id && (e === "recuperando" || e === "vino") && !L.some(x => x.f === f && x.hora === h)) L.push({ f, hora: h, club, e: "vino", fija: false }); } }
+      L.sort((x, y) => (x.f + x.hora).localeCompare(y.f + y.hora));
+      const malas = []; for (let i = L.length - 1; i >= 0; i--) { const x = L[i]; if (x.e === "vino") break; if (x.fija && (x.e === "falto" || x.e === "aviso")) malas.push(x); }
+      if (malas.length < 2 || malas[0].f < sumarDias(hoy, -7)) continue;
+      const ult = malas[0]; const id = `racha_${a.id}_${ult.f}_${hhmm(ult.hora)}`;
+      if ((await db.doc("recordatorios/" + id).get()).exists) continue;
+      const sin = malas.filter(x => x.e === "falto").length; const ultVino = [...L].reverse().find(x => x.e === "vino");
+      for (const uid of staff) await enviar(uid, { title: `⚠️ ${a.nombre}: ${malas.length} faltas seguidas`, body: `${CLUB[ult.club] || ult.club} · ${malas.length} clases seguidas sin venir${sin ? ` (${sin} sin avisar)` : ""}.${ultVino ? ` Vino por última vez ${fechaTxt(ultVino.f)}.` : ""} Está en Alumnos → Se están yendo.`, tag: "racha-" + a.id });
+      await db.doc("recordatorios/" + id).set({ enviado: admin.firestore.FieldValue.serverTimestamp() });
+      console.log(`Faltas seguidas: ${a.id} (${malas.length})`);
+    }
+  }
+} catch (e) { console.log("Faltas seguidas:", e && e.message); }
+
 /* ---------- 2) Clases para recuperar: cada una con su vencimiento ---------- */
 const fechaDM = f => { const [, m, d] = f.split("-").map(Number); return `${d}/${m}`; };
 const diaDM = f => `${DIAS[diaSemana(f)]} ${fechaDM(f)}`;

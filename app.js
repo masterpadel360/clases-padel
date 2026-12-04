@@ -438,6 +438,9 @@ function pendDuenoHTML(){ const it=[]; const mAct=mesKey(now); escucharAsMes(mAc
   // 1c) Pedidos de primera clase desde la página: Gabriel los confirma (o no)
   (S.nuevosPend||[]).filter(v=>v.reserva).sort((x,y)=>(x.reserva.fecha+x.reserva.hora).localeCompare(y.reserva.fecha+y.reserva.hora)).forEach(v=>{ const r=v.reserva; const t=turnosGrilla(r.club).find(x=>x.dia===Number(r.dia)&&x.hora===r.hora); const url=waURL(v.tel,`Hola ${nombreCorto(v.nombre)}! Soy Gabriel, de las clases de pádel. Vi que pediste tu primera clase el ${fmtCorto(r.fecha)} a las ${r.hora}.`);
     item("#13834f",`📝 <b>${esc(v.nombre)}</b> pide su primera clase · <b>${fmtCorto(r.fecha)} ${r.hora}</b> · ${clubN(r.club)} · nivel ${esc(v.nivel||"?")}${t?` · hoy hay ${t.al.length}/${CUPO} fijos`:""}`,`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="mini go" data-act="nvOk" data-uid="${v.id}">Confirmar</button><button class="mini" data-act="nvNo" data-uid="${v.id}">No puedo</button>${url?`<a class="mini" href="${url}" target="_blank" rel="noopener">WhatsApp</a>`:""}</span>`); });
+  // 1d) Alumnos que se están yendo (faltan seguido, no vienen, no pagan, no abren la app)
+  { const rl=riesgoLista().filter(x=>!x.r.escrito), n=rl.length, seg=rl.filter(x=>x.r.mot.includes("seguidas")).length;
+    if(n) item(seg?"var(--k-no)":"var(--k-amb)",`⚠️ <b>${n} alumno${n===1?"":"s"}</b> se ${n===1?"está":"están"} yendo${seg?` · ${seg} con faltas seguidas`:""}`,`<button class="mini" data-act="tab" data-t="riesgo">Ver</button>`); }
   // 2) Avisos de alumnos sin ver
   const nAv=S.avisos.filter(v=>!v.visto&&!S.vistos[v.id]).length;
   if(nAv) item("var(--k-amb)",`<b>${nAv} aviso${nAv===1?"":"s"}</b> de alumnos sin ver`,`<a class="mini" href="#secAvisos">Ver</a>`);
@@ -1431,6 +1434,77 @@ function vCaptar(){
       ${conApp?`<button class="mini go" data-act="promoNueva" data-seg="${seg}" style="justify-self:start">📣 Mandar promo (${conApp} con la app)</button>`:""}
       <div class="list">${g.map(leadRow).join("")}</div></section>`; }).join("")}`;
 }
+/* ---------- Se están yendo: alumnos que faltan seguido, no vienen, no pagan o no abren la app ----------
+   Se arma con la asistencia de las últimas 8 semanas (S.as62, los dos clubes), los avisos y las suspensiones.
+   "Vino" cuenta también si vino a recuperar en otro horario. Las clases sin asistencia tomada no cuentan. */
+const RIESGO_DESDE="2026-11-01";
+function asisLinea(a){ const out=[], ahora=Date.now(), st=S.suspT||{}, A=S.as62||{};
+  const d=new Date(now); d.setHours(12,0,0,0); d.setDate(d.getDate()-56);
+  for(;toISO(d)<=hoyISO;d.setDate(d.getDate()+1)){ const f=toISO(d); if(f<RIESGO_DESDE||(a.inicio&&a.inicio>f)) continue;
+    (a.horarios||[]).filter(h=>Number(h.dia)===d.getDay()&&!(h.desde&&h.desde>f)).forEach(h=>{ const club=clubH(a,h);
+      if(new Date(`${f}T${h.hora}:00`).getTime()+60*60e3>ahora) return; // todavía no terminó
+      const mk=(A[`${f}_${club}`]||{})[`${a.id}|${h.hora}`];
+      let e=mk==="vino"||mk==="recuperando"?"vino":mk==="falto"?"falto":mk==="recupera"?"aviso":mk==="lluvia"?"susp":null;
+      if(!e) e=st[suspKey(club,f,h.hora)]||st[suspKey(club,f,"*")]?"susp":(S.avisos||[]).some(v=>v.alumnoId===a.id&&v.fecha===f&&v.hora===h.hora&&v.tipo==="ausencia"&&!vuelveApp(a.id,f,h.hora))?"aviso":"sin";
+      out.push({f,hora:h.hora,club,e,fija:true}); }); }
+  // Recuperaciones a las que vino (otro día u horario)
+  Object.entries(A).forEach(([k,mk])=>{ const [f,club]=k.split("_"); Object.entries(mk).forEach(([kk,e])=>{ const [id,h]=kk.split("|"); if(id===a.id&&(e==="recuperando"||e==="vino")&&!out.some(x=>x.f===f&&x.hora===h)) out.push({f,hora:h,club,e:"vino",fija:false}); }); });
+  return out.sort((x,y)=>(x.f+x.hora).localeCompare(y.f+y.hora)); }
+function riesgoDe(a){ const L=asisLinea(a); const hace=n=>toISO(new Date(now.getFullYear(),now.getMonth(),now.getDate()-n));
+  const vinos=L.filter(x=>x.e==="vino"), ult=vinos.length?vinos[vinos.length-1].f:null;
+  let racha=0, rachaSin=0; for(let i=L.length-1;i>=0;i--){ const x=L[i]; if(x.e==="vino") break; if(x.fija&&(x.e==="falto"||x.e==="aviso")){ racha++; if(x.e==="falto") rachaSin++; } }
+  const u30=L.filter(x=>x.fija&&x.f>=hace(30)), faltas=u30.filter(x=>x.e==="falto").length, avisos=u30.filter(x=>x.e==="aviso").length;
+  // "No vienen hace 2 semanas": la asistencia los marcó ausentes en ese tiempo (si no se tomó asistencia, no cuenta).
+  const tuvo=L.some(x=>x.fija&&x.f<=hace(14)), ausente14=L.some(x=>x.fija&&x.f>=hace(14)&&(x.e==="falto"||x.e==="aviso"));
+  const sinVenir=tuvo&&ausente14&&(!ult||ult<hace(14));
+  // Debe: la cuota del mes ya venció (después del 14) o debe el mes anterior.
+  const m=mesKey(now), ma=mesAnt(m); const debeM=k=>montoMes(a,k)>0&&!pago(a,k)&&!(a.inicio&&a.inicio.slice(0,7)>k)&&k>=RIESGO_DESDE.slice(0,7);
+  const debe=esPaquete(a)?paqRestan(a)<=0:((now.getDate()>14&&debeM(m))||debeM(ma));
+  const ing=(S.ingresos||{})[a.id]; const ultApp=ing&&ing.ultimo&&ing.ultimo.toDate?ing.ultimo.toDate():null; const diasApp=ultApp?Math.floor((Date.now()-ultApp.getTime())/864e5):null;
+  const app=ing?(diasApp!=null&&diasApp>=14?`No abre la app hace ${diasApp} días`:ing.notif===false?"Tiene la app sin notificaciones":null):null;
+  const mot=[]; if(racha>=2) mot.push("seguidas"); if(sinVenir) mot.push("sinVenir"); if(debe&&(racha>=1||sinVenir)) mot.push("debe"); if(app) mot.push("app");
+  const ultMal=[...L].reverse().find(x=>x.fija&&(x.e==="falto"||x.e==="aviso"));
+  const seg=a.seguimiento&&a.seguimiento.fecha; const escrito=!!seg&&(!ultMal||ultMal.f<=seg);
+  return {L,ult,racha,rachaSin,faltas,avisos,debe,app,mot,escrito,seg}; }
+function riesgoLista(){ return activos().map(a=>({a,r:riesgoDe(a)})).filter(x=>x.r.mot.length); }
+// Calendario del mes en la ficha: verde vino, rojo faltó, gris avisó / suspendida, punteado sin asistencia tomada.
+function pintarCal(a,h){ const el=document.getElementById("faCal"); if(!el) return;
+  const m=FA.calMes&&FA.calMes.length===7?FA.calMes:mesKey(now); const [y,mm]=m.split("-").map(Number); const first=new Date(y,mm-1,1), nd=new Date(y,mm,0).getDate(), off=(first.getDay()+6)%7;
+  const byF={}; (h||[]).forEach(x=>{ if(x.fecha.startsWith(m)) (byF[x.fecha]=byF[x.fecha]||[]).push(x.estado); });
+  const st=S.suspT||{}; const cells=[];
+  for(let i=0;i<off;i++) cells.push('<span class="cd vac"></span>');
+  for(let d=1;d<=nd;d++){ const f=`${m}-${pad(d)}`, dow=new Date(y,mm-1,d).getDay(); const es=byF[f]||[];
+    const hs=(a.horarios||[]).filter(x=>Number(x.dia)===dow&&!(x.desde&&x.desde>f)&&!(a.inicio&&a.inicio>f)&&f>=RIESGO_DESDE);
+    const avisó=(S.avisos||[]).some(v=>v.alumnoId===a.id&&v.fecha===f&&v.tipo==="ausencia"&&!vuelveApp(a.id,f,v.hora));
+    const susp=hs.some(x=>st[suspKey(clubH(a,x),f,x.hora)]||st[suspKey(clubH(a,x),f,"*")]);
+    let c=""; let t="";
+    if(es.some(e=>e==="vino"||e==="recuperando")){ c="v"; t=es.includes("recuperando")?"Vino a recuperar":"Vino"; }
+    else if(es.includes("falto")){ c="f"; t="Faltó sin avisar"; }
+    else if(es.some(e=>e==="recupera"||e==="lluvia")||avisó||susp){ c="g"; t=es.includes("lluvia")||susp?"Suspendida":"Avisó que no venía"; }
+    else if(hs.length&&f<hoyISO){ c="s"; t="Tenía clase · sin asistencia tomada"; }
+    else if(hs.length){ c="p"; t="Tiene clase"; }
+    cells.push(`<span class="cd ${c}${f===hoyISO?" hoy":""}" title="${esc(t)}">${d}</span>`); }
+  const prev=mesAnt(m), sig=mesSig(m);
+  el.innerHTML=`<div class="cal-h"><button type="button" class="fa2-b2" data-act="calMes" data-m="${prev}" ${prev<RIESGO_DESDE.slice(0,7)?"disabled":""} aria-label="Mes anterior">‹</button><b>${mesLbl(m).replace(/^./,c=>c.toUpperCase())}</b><button type="button" class="fa2-b2" data-act="calMes" data-m="${sig}" ${sig>mesKey(now)?"disabled":""} aria-label="Mes siguiente">›</button></div>
+    <div class="cal-g">${["L","M","M","J","V","S","D"].map(x=>`<span class="cw">${x}</span>`).join("")}${cells.join("")}</div>
+    <div class="cal-l"><span><i class="v"></i>Vino</span><span><i class="f"></i>Faltó</span><span><i class="g"></i>Avisó / suspendida</span><span><i class="s"></i>Sin tomar</span></div>`; }
+const R_GRUPOS=[["seguidas","Faltan seguido","2 o más clases seguidas sin venir"],["sinVenir","No vienen hace 2 semanas",""],["debe","No pagaron y no están viniendo",""],["app","No abren la app","Hace 2 semanas o más, o sin notificaciones"]];
+function riesgoRow(x){ const {a,r}=x; const m=mesKey(now); const dHace=f=>{ const n=Math.round((isoDate(hoyISO)-isoDate(f))/864e5); return n===0?"hoy":n===1?"ayer":`hace ${n} días`; };
+  const wa=waURL(a.tel,`Hola ${nombreCorto(a.nombre)}! ¿Cómo andás? Te extrañamos en las clases 🎾 ¿Está todo bien? Si necesitás cambiar el día o el horario, decime y lo vemos.`);
+  const chips=r.mot.map(k=>({seguidas:`<span class="tag t-bad" style="background:#b3261e;color:#fff">${r.racha} seguidas${r.rachaSin?` · ${r.rachaSin} sin avisar`:""}</span>`,sinVenir:'<span class="tag t-falta" style="background:var(--k-amb,#b86e00);color:#fff">2+ semanas sin venir</span>',debe:`<span class="tag no">${esPaquete(a)?"Debe el paquete":"Debe "+mesSolo(m)}</span>`,app:'<span class="tag" style="background:#3a5a8c;color:#fff">📱 App</span>'})[k]).join("");
+  return `<div class="row" style="grid-template-columns:1fr"><div class="main" style="gap:5px">
+    <button style="background:none;border:0;text-align:left;padding:0" data-act="editA" data-id="${a.id}"><span class="name">${esc(a.nombre)}</span></button>
+    <span class="meta">${tagsClub(a)}<span>${esc(horarioTxt(a))}</span>${chips}</span>
+    <span class="small">Última vez que vino: <b>${r.ult?`${fmtCorto(r.ult)} (${dHace(r.ult)})`:"no vino desde que se toma asistencia"}</b> · Faltas en 30 días: <b>${r.faltas+r.avisos}</b>${r.faltas+r.avisos?` (${r.faltas} sin avisar)`:""} · ${esPaquete(a)?esc(paqTxt(a)):pago(a,m)?`<span style="color:var(--ok)">Pagó ${mesSolo(m)}</span>`:montoMes(a,m)>0?`<span class="due">No pagó ${mesSolo(m)}</span>`:"Sin cuota este mes"}${r.app?` · ${esc(r.app)}`:""}</span>
+    <div class="row-act" style="flex-wrap:wrap;margin-top:4px">${wa?`<a class="mini go" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`:'<span class="small muted">Sin teléfono</span>'}
+      ${r.escrito?`<span class="small muted">Le escribiste el ${fechaDM(r.seg)}</span><button class="mini" data-act="yaEscribiNo" data-id="${a.id}">Deshacer</button>`:`<button class="mini" data-act="yaEscribi" data-id="${a.id}">Ya le escribí</button>`}</div></div></div>`; }
+function vRiesgo(){ const L=riesgoLista(), pend=L.filter(x=>!x.r.escrito), hechos=L.filter(x=>x.r.escrito);
+  const ya=new Set(); const grupos=R_GRUPOS.map(([k,t,s])=>{ const g=pend.filter(x=>x.r.mot.includes(k)&&!ya.has(x.a.id)); g.forEach(x=>ya.add(x.a.id)); g.sort((x,y)=>y.r.racha-x.r.racha||(x.r.ult||"").localeCompare(y.r.ult||""));
+    return g.length?`<section class="sec"><div class="sec-head"><h3>${t}</h3><span class="small muted num">${g.length}</span></div>${s?`<p class="small muted" style="margin:0">${s}</p>`:""}<div class="list">${g.map(riesgoRow).join("")}</div></section>`:""; }).join("");
+  return `<section class="sec" style="margin-top:4px"><div class="sec-head"><h2 class="disp">Se están yendo</h2></div>
+      <p class="small muted" style="margin:0">${pend.length?`${pend.length} alumno${pend.length===1?"":"s"} para escribirle${pend.length===1?"":"s"}.`:"Nadie para escribirle ahora 🙌"} Se arma con la asistencia de Jump y Espacio, los pagos y la app.</p></section>
+    ${grupos}
+    ${hechos.length?`<details class="sec"><summary class="small" style="cursor:pointer;font-weight:700">Ya les escribiste · ${hechos.length}</summary><div class="list" style="margin-top:8px">${hechos.map(riesgoRow).join("")}</div></details>`:""}`; }
 // Promo por notificación a los que se anotaron desde la página (la manda el proceso automático en unos minutos).
 function openPromo(seg){ const n=(S.leads||[]).filter(l=>l.uid&&(seg==="no_vino"?["no_vino","sin_respuesta"]:["no_siguio"]).includes(l.estado)).length;
   openSheet(`<div style="display:grid;gap:4px"><span class="flabel">Promo por notificación</span><h2 class="disp">${seg==="no_vino"?"A los que no vinieron":"A los que no siguieron"}</h2><span class="small muted">Le llega a ${n} persona${n===1?"":"s"} que tiene${n===1?"":"n"} la app. Usá {nombre} para poner su nombre.</span></div>
@@ -1452,16 +1526,16 @@ TAB_ICON.esteban='<svg viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="3.5"/><pa
 const TAB_LBL={plata:"Mis gastos",hoy:"Hoy",alumnos:"Alumnos",agenda:"Agenda",recuperar:"Recuperar",gestion:"Gestión",dinero:"Plata",equipo:"Equipo",admin:"Admin",inicio:"Inicio",semana:"Agenda",asist:"Asistencia",horas:"Mis horas",esteban:"Esteban"};
 const tabsDe=()=> S.modo==="profe" ? ["horas","agenda","asist","recuperar","plata"] : ["inicio","alumnos","asist","semana","dinero"];
 function renderTabs(){ const t=tabsDe(); const nav=$("#tabs"); nav.style.gridTemplateColumns=`repeat(${t.length},1fr)`;
-  const sel=k=>S.tab===k||(k==="alumnos"&&(S.tab==="recuperar"||S.tab==="captar")&&S.modo!=="profe");
+  const sel=k=>S.tab===k||(k==="alumnos"&&(S.tab==="recuperar"||S.tab==="captar"||S.tab==="riesgo")&&S.modo!=="profe");
   nav.innerHTML=t.map(k=>`<button class="tab" role="tab" data-tab="${k}" aria-selected="${sel(k)}">${TAB_ICON[k]}${TAB_LBL[k]}</button>`).join(""); }
 function render(){
   if(S.modo!=="profe"){ if(S.tab==="gestion"||S.tab==="esteban"||S.tab==="equipo") S.tab="admin"; if(S.tab==="agenda") S.tab="hoy"; }
   if(S.modo!=="profe"&&S.esOwner&&!render._ini){ render._ini=1; S.tab="inicio"; }
-  if(!tabsDe().includes(S.tab)&&!(S.modo!=="profe"&&["asist","recuperar","hoy","admin","captar"].includes(S.tab))) S.tab=tabsDe()[0];
+  if(!tabsDe().includes(S.tab)&&!(S.modo!=="profe"&&["asist","recuperar","hoy","admin","captar","riesgo"].includes(S.tab))) S.tab=tabsDe()[0];
 
   if(S.modo==="profe"){ S.club="JUMP"; S.asClub="JUMP"; }
   renderTabs(); $("#cfgBtn").hidden=!S.esOwner; objBar();
-  document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===S.tab||(b.dataset.tab==="alumnos"&&(S.tab==="recuperar"||S.tab==="captar")&&S.modo!=="profe")));
+  document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===S.tab||(b.dataset.tab==="alumnos"&&(S.tab==="recuperar"||S.tab==="captar"||S.tab==="riesgo")&&S.modo!=="profe")));
   document.querySelectorAll("#clubs .chip").forEach(b=>b.setAttribute("aria-pressed",b.dataset.club===S.club));
   $("#fab").hidden=S.modo==="profe"||S.tab!=="alumnos";
   const subAl=S.modo!=="profe"&&(S.tab==="alumnos"||S.tab==="recuperar"||S.tab==="captar");
@@ -1469,13 +1543,13 @@ function render(){
   $("#clubs").hidden=S.modo==="profe"||!["alumnos","agenda","recuperar","hoy"].includes(S.tab);
   $("#staffApp").dataset.tab=S.tab; // pc.css acomoda cada pestaña en la compu
   { const w=S.esOwner&&S.modo!=="profe"; $("#staffApp").classList.toggle("w",w); $("#staffApp").classList.toggle("w-home",w&&S.tab==="inicio");
-    const wm=document.querySelector("#staffApp .wm"); if(wm) wm.textContent=w?({inicio:"Inicio",hoy:"Clases",asist:"Asistencia",alumnos:"Alumnos",recuperar:"Recuperar",dinero:"Mi plata",admin:"Administración",semana:"Agenda",captar:"Interesados"})[S.tab]||"Clases de Pádel":"Clases de Pádel"; }
+    const wm=document.querySelector("#staffApp .wm"); if(wm) wm.textContent=w?({inicio:"Inicio",hoy:"Clases",asist:"Asistencia",alumnos:"Alumnos",recuperar:"Recuperar",dinero:"Mi plata",admin:"Administración",semana:"Agenda",captar:"Interesados",riesgo:"Se están yendo"})[S.tab]||"Clases de Pádel":"Clases de Pádel"; }
   let html="";
   if(S.dbState==="sin-db") html+=`<div class="notice">No se pudo conectar con la base de datos. Revisá tu conexión y volvé a abrir la app.</div>`;
   else if(S.dbState==="cargando") html+=`<p class="small muted" style="margin:16px 0 0">Cargando tus alumnos…</p>`;
   if(S.tab==="asist"||(S.modo==="profe"&&S.asFecha===hoyISO)) subAsist();
   if(S.modo==="profe") html+=`<div class="notice" style="background:var(--surface-2);color:var(--muted);margin:0 0 12px">${S.esOwner?'Estás viendo los datos reales de Esteban. Lo que cambies acá se guarda en su cuenta. <button class="linkish" data-act="modoOwner">Volver a la tuya</button>':"Jump · vista de profe · <button class=\"linkish\" data-act=\"salir\">Cerrar sesión</button>"}</div>`;
-  html+=({hoy:vHoy,alumnos:vAlumnos,agenda:vAgenda,recuperar:vRecuperar,asist:vAsist,horas:vHoras,plata:vPlata,esteban:vEsteban,gestion:vGestion,dinero:vDinero,admin:vAdmin,inicio:vInicioG,semana:vSemana,captar:vCaptar})[S.tab]();
+  html+=({hoy:vHoy,alumnos:vAlumnos,agenda:vAgenda,recuperar:vRecuperar,asist:vAsist,horas:vHoras,plata:vPlata,esteban:vEsteban,gestion:vGestion,dinero:vDinero,admin:vAdmin,inicio:vInicioG,semana:vSemana,captar:vCaptar,riesgo:vRiesgo})[S.tab]();
   if(subAl) html=`<div class="seg al-sub" role="group" aria-label="Sección" style="grid-template-columns:repeat(4,minmax(0,1fr))"><button type="button" class="seg-b" data-act="tab" data-t="alumnos" aria-pressed="${S.tab==="alumnos"}">Lista</button><button type="button" class="seg-b" data-act="tab" data-t="recuperar" aria-pressed="${S.tab==="recuperar"}">Recuperar${(()=>{ const n=activos().reduce((t,a)=>t+recN(a),0); return n?` · ${n}`:""; })()}</button><button type="button" class="seg-b" data-act="libres">Lugares libres</button><button type="button" class="seg-b" data-act="tab" data-t="captar" aria-pressed="${S.tab==="captar"}">Interesados${(()=>{ const n=(S.leads||[]).filter(l=>["nuevo","contactado","prueba"].includes(l.estado)).length; return n?` · ${n}`:""; })()}</button></div>`+html;
   const focused=document.activeElement&&document.activeElement.id==="q";
   // Mientras escribís en el buscador, se actualiza solo la lista: el campo no se toca (en el celu redibujarlo traba el teclado).
@@ -1651,6 +1725,7 @@ function pintarHist(h){
   const el=$("#histA"); if(!el) return; el.dataset.cache="1";
   { const m=mesKey(now), hm=h.filter(x=>x.fecha.startsWith(m)), c=e=>hm.filter(x=>x.estado===e).length, put=(id,v)=>{ const x=document.getElementById(id); if(x) x.textContent=v; };
     put("faAttV",c("vino")+c("recuperando")); put("faAttF",c("falto")); put("faAttA",c("recupera")); }
+  { FA.calHist=h; const a=S.alumnos.find(x=>x.id===FA.last.id); if(a) pintarCal(a,h); }
   if(!h.length){ el.innerHTML='<p class="fa2-empty">Todavía no tiene asistencias marcadas (cuenta desde noviembre).</p>'; return; }
   const cnt=e=>h.filter(x=>x.estado===e).length;
   el.innerHTML=`<div class="fa2-tl-n"><span><b class="num">${cnt("vino")+cnt("recuperando")}</b> vino</span><span class="bad"><b class="num">${cnt("falto")}</b> faltó</span><span class="rec"><b class="num">${cnt("recupera")}</b> avisó</span></div>
@@ -1765,7 +1840,7 @@ document.addEventListener("click",e=>{
   if(FA.dirty&&!FA.pase&&FA_SALE.has(b.dataset.act)){ e.preventDefault(); e.stopImmediatePropagation(); faPreguntar(()=>{ FA.pase=true; try{ b.click(); }finally{ FA.pase=false; } }); }
 },true);
 function formAlumno(a={},leadId=""){
-  const nuevo=!a.id; FA.dirty=false; FA.cont=null; FA.pase=false;
+  const nuevo=!a.id; FA.dirty=false; FA.cont=null; FA.pase=false; FA.calMes=null;
   const tab0=!nuevo&&FA.last.id===a.id&&Date.now()-FA.last.t<120000?FA.last.tab:"res";
   if(!nuevo) FA.last={id:a.id,tab:tab0,t:Date.now()};
   const arranque=(()=>{ const pm=planGuardado(a); if(a.id&&!pm&&(pagoReal((a.pagos||{})[mesKey(now)])||a.antiguo||!esNuevo(a))){ /* alumno que ya venía: la fecha no toca las cuotas */
@@ -1829,6 +1904,7 @@ function formAlumno(a={},leadId=""){
         <h3 class="fa2-sh">Próximos 7 días</h3>${faProximas(a)}
         <h3 class="fa2-sh">Asistencia de ${mesSolo(mesKey(now))}</h3>
         <div class="fa2-att"><div><b class="num" id="faAttV">–</b><span>Vino</span></div><div class="bad"><b class="num" id="faAttF">–</b><span>Faltó</span></div><div class="rec"><b class="num" id="faAttA">–</b><span>Avisó</span></div></div>
+        <div id="faCal" class="cal-a"></div>
       </section>
       <section class="fa2-pane" data-pane="cla" ${tab0==="cla"?"":"hidden"}>
         ${horarios}
@@ -2059,6 +2135,10 @@ document.addEventListener("click",async e=>{
     case "turnoCatOk": guardarTurnoCat(b); break;
     case "paqPago": if(A) openPaq(A); break;
     case "promoNueva": openPromo(b.dataset.seg); break;
+    // "Se están yendo": marcar que ya le escribió (vuelve a aparecer solo si falta de nuevo después)
+    case "yaEscribi": if(A){ const prev=A.seguimiento||null; if(await safe(()=>colA().doc(A.id).set({seguimiento:{fecha:hoyISO}},{merge:true}))) toast(`${A.nombre}: listo, ya le escribiste`,()=>colA().doc(A.id).set({seguimiento:prev||firebase.firestore.FieldValue.delete()},{merge:true})); } break;
+    case "yaEscribiNo": if(A) await safe(()=>colA().doc(A.id).set({seguimiento:firebase.firestore.FieldValue.delete()},{merge:true})); break;
+    case "calMes": FA.calMes=b.dataset.m; { const h=FA.calHist||[]; const a=S.alumnos.find(x=>x.id===FA.last.id); if(a) pintarCal(a,h); } break;
     // Confirmar el pedido de primera clase: ocupa el lugar en el turno (como una prueba) y se le avisa a la persona.
     case "nvOk": { const uid=b.dataset.uid; b.disabled=true; const FV=firebase.firestore.FieldValue;
       const ok=await safe(()=>S.db.runTransaction(async tx=>{ const ref=S.db.doc("nuevos/"+uid); const s=await tx.get(ref); const x=s.data(); if(!x||x.estado!=="pendiente"||!x.reserva) throw new Error("Ese pedido ya no está pendiente.");

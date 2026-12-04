@@ -206,6 +206,9 @@ async function iniciarStaff(perfil, u) {
   }
   { const d = new Date(now); d.setDate(d.getDate() - 21);
     db.collection("asistencia").where("fecha", ">=", toISO(d)).onSnapshot(snap => { S.asHist = {}; snap.docs.forEach(x => { const v = x.data(); if (v.club === "JUMP") S.asHist[v.fecha] = { ...(v.marcas || {}) }; }); vis(); }, () => {}); }
+  // Asistencia de las últimas 8 semanas (los dos clubes): para "Se están yendo" y el calendario de la ficha.
+  { const d = new Date(now); d.setDate(d.getDate() - 62); let desde = toISO(d); if (desde < "2026-11-01") desde = "2026-11-01";
+    db.collection("asistencia").where("fecha", ">=", desde).onSnapshot(snap => { S.as62 = {}; snap.docs.forEach(x => { const v = x.data(); S.as62[`${v.fecha}_${v.club}`] = v.marcas || {}; }); vis(); }, () => {}); }
   { const d = new Date(now); d.setDate(d.getDate() - 45);
     db.collection("avisos").where("fecha", ">=", toISO(d)).onSnapshot(snap => { S.avisos = snap.docs.map(x => ({ id: x.id, ...x.data() })); vis(); }, () => {}); }
   // Clases extra (y sus cancelaciones) de siempre: se cobran en la cuota del mes siguiente.
