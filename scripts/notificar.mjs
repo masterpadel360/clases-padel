@@ -198,6 +198,12 @@ for (const d of (await db.collection("comprobantes").where("notificado", "==", f
   else if (!c.avisado) for (const uid of staff) await enviar(uid, { title: `${primerNombre(c.nombre)} pagó ${mes} 💸`, body: `${plata(c.monto)} · subió el comprobante. Tocá 🧾 en su ficha para verlo.`, tag: "pago-" + c.alumnoId });
 }
 
+/* ---------- 1c) Gente nueva desde la página: primera clase, "¿Qué te pareció?", alta como alumno, promos ---------- */
+try {
+  const { correrLanding } = await import("./landing.mjs");
+  await correrLanding({ db, admin, enviar, tokens, staff, profes, hoy, ahora, fechaTxt, primerNombre });
+} catch (e) { console.log("Página:", e && e.message); }
+
 /* ---------- 2) Clases para recuperar: cada una con su vencimiento ---------- */
 const fechaDM = f => { const [, m, d] = f.split("-").map(Number); return `${d}/${m}`; };
 const diaDM = f => `${DIAS[diaSemana(f)]} ${fechaDM(f)}`;

@@ -19,6 +19,41 @@ service cloud.firestore {
     function misAlumnos() { return perfil().get('alumnos', []).concat([perfil().alumnoId]); }
     function esMio(id) { return esAlumno() && id in misAlumnos(); }
     function doc(col, id) { return /databases/$(database)/documents/$(col)/$(id); }
+    // Gente nueva que se anota sola desde la página (entra con Google, todavía no es alumno).
+    function esNuevo() { return signed() && request.auth.token.email_verified == true && exists(doc('nuevos', request.auth.uid)); }
+
+    // ---------- Nuevos (página → primera clase) ----------
+    // Cada uno escribe solo su propio documento y solo estos campos. Lo que pone el servidor
+    // (alumnoId, extraId, confirmado, avisos) no lo puede tocar. Máximo 2 reservas (la primera y otra si no pudo ir).
+    function nuevoCampos() {
+      return ['uid', 'email', 'nombre', 'tel', 'nivel', 'estado', 'reserva', 'reservas', 'respuesta', 'horarios', 'origen', 'creado', 'actualizado',
+        'alumnoId', 'extraId', 'confirmado', 'avisado', 'preguntado', 'recordado', 'promos', 'error'];
+    }
+    function nuevoDatosOk() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(nuevoCampos()) && d.uid == request.auth.uid
+        && d.email == request.auth.token.email.lower() && request.auth.token.email_verified == true
+        && d.get('nombre', '') is string && d.get('nombre', '').size() <= 60
+        && d.get('tel', '') is string && d.get('tel', '').size() <= 20
+        && d.get('reservas', 0) is int && d.get('reservas', 0) <= 2
+        && d.get('estado', '') in ['datos', 'pendiente', 'cancelada', 'no_fue', 'no_sigue', 'sigue', 'reservada', 'sin_lugar', 'alumno', 'sin_lugar_fijo']
+        && (!('horarios' in d) || (d.horarios is list && d.horarios.size() <= 5));
+    }
+    match /nuevos/{uid} {
+      allow read: if esDueno() || (signed() && request.auth.uid == uid);
+      allow create: if signed() && request.auth.uid == uid && nuevoDatosOk()
+        && !request.resource.data.keys().hasAny(['alumnoId', 'extraId', 'confirmado', 'avisado', 'preguntado', 'recordado', 'promos'])
+        && request.resource.data.get('reservas', 0) == 0;
+      allow update: if esDueno() || (signed() && request.auth.uid == uid && nuevoDatosOk()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'email', 'alumnoId', 'extraId', 'confirmado', 'avisado', 'preguntado', 'recordado', 'promos', 'creado'])
+        && request.resource.data.get('reservas', 0) >= resource.data.get('reservas', 0)
+        && resource.data.get('estado', '') != 'alumno');
+      allow delete: if esDueno();
+    }
+    // Promos que Gabriel manda por notificación a los interesados (las manda el proceso automático).
+    match /promos/{id} {
+      allow read, write: if esDueno();
+    }
 
     // ---------- Usuarios (accesos) ----------
     match /usuarios/{uid} {
@@ -91,7 +126,7 @@ service cloud.firestore {
           || (av.tipo == 'recupera' && d.rec == o.get('rec', 0) + 1 && d.aus == o.get('aus', 0)));
     }
     match /cupos/{id} {
-      allow read: if tienePerfil();
+      allow read: if tienePerfil() || esNuevo();
       allow create, update: if esStaff() || (esAlumno() && cupoPorAviso());
       allow delete: if esStaff();
     }
@@ -158,7 +193,7 @@ service cloud.firestore {
       allow write: if esStaff();
     }
     match /publico/{id} {
-      allow read: if tienePerfil();
+      allow read: if tienePerfil() || (esNuevo() && id in ['turnos', 'info', 'suspendidas']);
       // El profe solo publica la grilla de turnos y las suspensiones; el alias y los datos de cobro, solo Gabriel.
       allow write: if esDueno() || (esProfe() && id in ['turnos', 'suspendidas']);
     }
@@ -214,9 +249,11 @@ service cloud.firestore {
       return esAlumno() && d.get('rol', '') == 'alumno' && esMio(d.get('alumnoId', '')) && tid == request.auth.uid + '__' + d.alumnoId;
     }
     match /tokens/{uid} {
-      allow read: if tienePerfil() && (request.auth.uid == uid || uid.matches(request.auth.uid + '__.*'));
-      allow create, update: if tienePerfil() && ((request.auth.uid == uid && tokenOk()) || tokenExtraOk(uid)
-        || (esDueno() && uid == request.auth.uid + '__agenda' && request.resource.data.get('rol', '') == 'agenda'));
+      allow read: if (tienePerfil() || esNuevo()) && (request.auth.uid == uid || uid.matches(request.auth.uid + '__.*'));
+      allow create, update: if (tienePerfil() && ((request.auth.uid == uid && tokenOk()) || tokenExtraOk(uid)
+        || (esDueno() && uid == request.auth.uid + '__agenda' && request.resource.data.get('rol', '') == 'agenda')))
+        || (!tienePerfil() && esNuevo() && request.auth.uid == uid && request.resource.data.get('rol', '') == 'nuevo'
+          && request.resource.data.keys().hasOnly(['rol', 'tokens', 'actualizado']));
       allow delete: if esDueno() || (tienePerfil() && (request.auth.uid == uid || uid.matches(request.auth.uid + '__.*')));
     }
     match /recordatorios/{id} {
@@ -225,11 +262,22 @@ service cloud.firestore {
     match /finanzas/{uid} {
       allow read, write: if esDueno() || (esProfe() && request.auth.uid == uid);
     }
-    // Mi Agenda (personal de Gabriel): tareas, pendientes, agenda y gastos. Solo él.
+    // Mi Agenda: cada uno la suya (Gabriel y Marty). Tareas, agenda y gastos.
+    // Marty: su mail también va en agenda/js/nube.js (MARTY.email). Vacío = todavía no tiene acceso.
+    function esMarty() {
+      return signed() && request.auth.token.email_verified == true && request.auth.token.email.lower() == '';
+    }
     match /agenda/{uid} {
-      allow read, write: if esDueno() && request.auth.uid == uid;
+      allow read, write: if (esDueno() || esMarty()) && request.auth.uid == uid;
       match /items/{id} {
-        allow read, write: if esDueno() && request.auth.uid == uid;
+        allow read, write: if (esDueno() || esMarty()) && request.auth.uid == uid;
+      }
+    }
+    // Cuentas con Marty: gastos compartidos a la mitad y los "Saldar". Los ven y escriben los dos.
+    match /cuentas/{cid} {
+      allow read, write: if esDueno() || esMarty();
+      match /movs/{id} {
+        allow read, write: if esDueno() || esMarty();
       }
     }
   }

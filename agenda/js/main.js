@@ -973,11 +973,12 @@ function renderGastos() {
   }).join('');
   const dias = r.porDia.map((d) => `<div class="gday"><span>${esc(diaGasto(d.date))}</span><span class="num">${d.gastos ? '−' + formatARS(d.gastos) : ''}${d.ingresos ? ` <em>+${formatARS(d.ingresos)}</em>` : ''}</span></div>
     <div class="set-list movs">${d.items.map((x) => { const c = catDe(x.cat, propias); return `<button class="set-row mov${x.kind === 'ingreso' ? ' ing' : ''}" style="--c:${catColor(x.cat)}" data-act="editGasto" data-id="${x.id}"><span class="ico" aria-hidden="true">${c.emoji}</span>
-      <span class="lbl"><b>${esc(x.note || c.name)}</b><span>${x.note ? esc(c.name) : x.kind === 'ingreso' ? 'Ingreso' : 'Gasto'}</span></span><span class="monto-r num">${x.kind === 'ingreso' ? '+' : '−'}${formatARS(x.amount)}</span></button>`; }).join('')}</div>`).join('');
+      <span class="lbl"><b>${esc(x.note || c.name)}</b><span>${x.note ? esc(c.name) : x.kind === 'ingreso' ? 'Ingreso' : 'Gasto'}${x.compartido && window.AG && window.AG.pareja ? ` · 🤝 compartido` : ''}</span></span><span class="monto-r num">${x.kind === 'ingreso' ? '+' : '−'}${formatARS(x.amount)}</span></button>`; }).join('')}</div>`).join('');
   return `<header class="head"><div><div class="eyebrow">Tu plata</div><h1>Gastos</h1></div><div class="brand">${esc(APP.name)}</div></header>
     <div class="daynav"><button class="icon-btn" data-act="mes" data-d="-1" aria-label="Mes anterior">${I.izq}</button>
       <button class="lbl" data-act="mes" data-d="0">${mesNombre(ym)}<small>${esteMes ? 'Este mes' : 'Volver a este mes'}</small></button>
       <button class="icon-btn" data-act="mes" data-d="1" aria-label="Mes siguiente" ${esteMes ? 'disabled style="opacity:.3"' : ''}>${I.der}</button></div>
+    ${cuentasCard()}
     <section class="card gsum">${dona(r)}<div class="g-top">${r.porCat.slice(0, 4).map((x) => { const c = catDe(x.cat, propias); return `<span style="--c:${catColor(x.cat)}"><i></i>${esc(c.name)}<b class="num">${Math.round(x.pct * 100)}%</b></span>`; }).join('') || '<span class="muted">Todavía sin gastos este mes</span>'}</div>
       ${r.ingresos ? `<div class="g-bal"><span>Ingresos <b class="num">+${formatARS(r.ingresos)}</b></span><span>Balance <b class="num">${formatARS(r.balance)}</b></span></div>` : ''}</section>
     ${catRows ? `<div class="section-t">Por categoría<small>tocá para poner un tope</small></div><div class="gcats-l">${catRows}</div>` : ''}
@@ -986,6 +987,48 @@ function renderGastos() {
     <div class="set-list" style="margin-top:22px"><div class="set-row"><span class="lbl"><b>Planilla</b><span>Exportá o traé gastos de otra app</span></span>
       <button class="btn sm" data-act="gastosCSV">Exportar</button><label class="btn sm ghost">Importar<input type="file" accept=".csv,text/csv,text/plain" data-set="impGastos" class="sr"></label></div></div>
     <p class="help">El CSV puede tener fecha, descripción, monto y categoría, en cualquier orden. Los montos negativos se toman como gastos.</p>`;
+}
+// ---------- Cuentas con Marty (gastos compartidos a la mitad) ----------
+// window.AG.cuentaMovs: [{ id, tipo: 'gasto' | 'saldo', fecha, texto, monto, pago (quién pagó), de (en un saldo: quién le pagó al otro) }]
+// Saldo desde mi lado: positivo = me deben; negativo = debo.
+function saldoPareja() {
+  const P = window.AG && window.AG.pareja; if (!P) return 0;
+  let s = 0;
+  for (const m of window.AG.cuentaMovs || []) {
+    if (m.tipo === 'saldo') s += m.de === P.yo ? Number(m.monto) || 0 : -(Number(m.monto) || 0);
+    else s += (m.pago === P.yo ? 1 : -1) * (Number(m.monto) || 0) / 2;
+  }
+  return Math.round(s);
+}
+function saldoTxt(b, P) { return !b ? 'Están a mano' : b > 0 ? `${P.nombreOtra} te debe ${formatARS(b)}` : `Le debés ${formatARS(-b)} a ${P.nombreOtra}`; }
+function cuentasCard() {
+  const P = window.AG && window.AG.pareja; if (!P) return '';
+  const b = saldoPareja(); const pend = cuentasPendientes().length;
+  return `<button class="card gpar${b > 0 ? ' meDeben' : b < 0 ? ' debo' : ''}" data-act="cuentas"><span class="ico" aria-hidden="true">🤝</span>
+    <span class="grow"><span class="eyebrow">Cuentas con ${esc(P.nombreOtra)}</span><b class="num">${esc(saldoTxt(b, P))}</b><small>${pend ? `${pend} gasto${pend === 1 ? '' : 's'} compartido${pend === 1 ? '' : 's'} sin saldar` : 'Sin gastos compartidos pendientes'}</small></span><span aria-hidden="true">${I.der}</span></button>`;
+}
+// Lo que pasó desde el último "Saldar".
+function cuentasPendientes() {
+  const L = (window.AG && window.AG.cuentaMovs || []).slice().sort((x, y) => (x.fecha + (x.creado || '')).localeCompare(y.fecha + (y.creado || '')));
+  let corte = -1; L.forEach((m, i) => { if (m.tipo === 'saldo') corte = i; });
+  return L.slice(corte + 1).reverse();
+}
+function cuentasSheet() {
+  const P = window.AG && window.AG.pareja; if (!P) return;
+  const b = saldoPareja(); const pend = cuentasPendientes();
+  const ant = (window.AG.cuentaMovs || []).filter((m) => !pend.includes(m)).sort((x, y) => (y.fecha + (y.creado || '')).localeCompare(x.fecha + (x.creado || ''))).slice(0, 30);
+  const fila = (m) => {
+    if (m.tipo === 'saldo') return `<div class="set-row cmov saldo"><span class="ico" aria-hidden="true">🤝</span><span class="lbl"><b>Saldaron</b><span>${esc(diaGasto(m.fecha))} · ${m.de === P.yo ? `le pagaste ${formatARS(m.monto)}` : `te pagó ${formatARS(m.monto)}`}</span></span></div>`;
+    const yo = m.pago === P.yo; const mitad = Math.round((Number(m.monto) || 0) / 2);
+    return `<div class="set-row cmov ${yo ? 'meDeben' : 'debo'}"><span class="ico" aria-hidden="true">${yo ? '↗' : '↙'}</span><span class="lbl"><b>${esc(m.texto || 'Gasto compartido')}</b><span>${esc(diaGasto(m.fecha))} · ${yo ? 'pagaste vos' : `pagó ${esc(P.nombreOtra)}`} ${formatARS(m.monto)}</span></span>
+      <span class="monto-r num">${yo ? '+' : '−'}${formatARS(mitad)}</span></div>`;
+  };
+  openSheet(`<h2><span>Cuentas con ${esc(P.nombreOtra)}</span><button class="icon-btn" data-act="closeSheet" aria-label="Cerrar">${I.cerrar}</button></h2>
+    <div class="card csaldo${b > 0 ? ' meDeben' : b < 0 ? ' debo' : ''}"><span class="eyebrow">Saldo</span><b class="num">${esc(saldoTxt(b, P))}</b><small>Cada gasto compartido se divide a la mitad. Se resta lo que pagó cada uno.</small></div>
+    ${b ? `<button class="btn primary block" data-act="saldar">Saldar · ${b > 0 ? `${esc(P.nombreOtra)} me pagó` : `le pagué a ${esc(P.nombreOtra)}`} ${formatARS(Math.abs(b))}</button>` : ''}
+    <div class="section-t">Sin saldar<small class="num">${pend.length || ''}</small></div>
+    ${pend.length ? `<div class="set-list">${pend.map(fila).join('')}</div>` : '<div class="card empty"><b>Nada pendiente</b>Cuando anotes un gasto, tocá “Sí, a la mitad”.</div>'}
+    ${ant.length ? `<details class="cant"><summary>Anteriores</summary><div class="set-list">${ant.map(fila).join('')}</div></details>` : ''}`);
 }
 function diaGasto(k) {
   const d = diffDays(k, today());
@@ -1000,17 +1043,39 @@ function gastoSheet(id) {
   ui.g = { monto: x ? String(Math.round(x.amount)) : '' };
   const cats = categorias(S.settings.expenseCats);
   const cat = x ? x.cat : null;
+  const P = window.AG && window.AG.pareja; // { yo, otra, nombreOtra } si está armada la cuenta compartida
   openSheet(`<h2><span>${id ? 'Movimiento' : 'Anotar'}</span><button class="icon-btn" data-act="closeSheet" aria-label="Cerrar">${I.cerrar}</button></h2>
     ${segHTML('gkind', [['gasto', 'Gasto'], ['ingreso', 'Ingreso']], x ? x.kind : 'gasto')}
-    <div class="monto num" id="gMonto" aria-live="polite">${formatARS(Number(ui.g.monto || 0))}</div>
+    <label class="monto-in"><span class="pesos" aria-hidden="true">$</span><input class="monto num" id="gMonto" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="done" placeholder="0" aria-label="Monto" value="${ui.g.monto ? miles(ui.g.monto) : ''}"></label>
+    ${P ? `<div class="field gcomp"><label>¿Es compartido con ${esc(P.nombreOtra)}?</label>${segHTML('gcomp', [['no', 'No'], ['si', 'Sí, a la mitad']], x && x.compartido ? 'si' : 'no')}<p class="help" id="gCompTxt"></p></div>` : ''}
+    <div class="field"><label for="gNote">Descripción</label><textarea class="input gnota" id="gNote" rows="2" maxlength="500" placeholder="Ej: merienda en Nativo con Marty">${esc(x ? x.note : '')}</textarea></div>
     <div class="gcats" data-group="gcat">${cats.map((c) => `<button type="button" data-pick="${esc(c.id)}" data-v="${esc(c.id)}" aria-pressed="${c.id === cat}" style="--c:${catColor(c.id)}"><span aria-hidden="true">${c.emoji}</span><b>${esc(c.name)}</b></button>`).join('')}</div>
     <input class="input gnueva" id="gNuevaCat" maxlength="20" placeholder="Otra categoría (ej. Mascotas)">
-    <div class="pad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0', 'x'].map((k) => `<button type="button" data-act="key" data-k="${k}" ${k === 'x' ? 'aria-label="Borrar"' : ''}>${k === 'x' ? I.borrar : k}</button>`).join('')}</div>
-    <div class="two"><div class="field"><label for="gNote">Nota</label><input class="input" id="gNote" maxlength="80" placeholder="Opcional" value="${esc(x ? x.note : '')}"></div>
-      <div class="field"><label for="gDate">Día</label><input class="input" id="gDate" type="date" value="${x ? x.date : today()}"></div></div>
+    <div class="field"><label for="gDate">Día</label><input class="input" id="gDate" type="date" value="${x ? x.date : today()}"></div>
     <div class="actions gsave"><button class="btn primary block" data-act="saveGasto" data-id="${id || ''}">Guardar</button>
       ${id ? `<button class="btn danger block" data-act="delGasto" data-id="${id}">Borrar</button>` : ''}</div>`);
+  crecer(sheet.querySelector('#gNote')); compTxt();
+  // Gasto nuevo: se abre directo el teclado de números del celu.
+  if (!id) setTimeout(() => { const m = sheet.querySelector('#gMonto'); if (m) m.focus(); }, 350);
 }
+// "50000" → "50.000"
+const miles = (d) => String(d || '').replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+// La descripción se agranda sola a medida que escribís.
+function crecer(ta) { if (!ta) return; ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 320) + 'px'; }
+// "Marty te debe $25.000" debajo del Sí/No de compartido.
+function compTxt() {
+  const el = sheet && sheet.querySelector('#gCompTxt'); const P = window.AG && window.AG.pareja; if (!el || !P) return;
+  const si = pressed('gcomp')[0] === 'si' && (pressed('gkind')[0] || 'gasto') === 'gasto'; const m = Number((ui.g && ui.g.monto) || 0);
+  el.textContent = si ? (m ? `Se divide a la mitad: ${P.nombreOtra} te debe ${formatARS(Math.round(m / 2))}.` : `Se divide a la mitad entre los dos.`) : '';
+}
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'gMonto' && ui.g) {
+    const d = e.target.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 10); ui.g.monto = d;
+    const f = miles(d); if (e.target.value !== f) e.target.value = f; compTxt();
+  }
+  if (e.target.id === 'gNote') crecer(e.target);
+});
+document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('[data-group="gcomp"], [data-group="gkind"]')) setTimeout(compTxt, 0); });
 function teclaMonto(k) {
   if (!ui.g) return;
   let m = ui.g.monto || '';
@@ -1018,11 +1083,12 @@ function teclaMonto(k) {
   else if (m.length < 10) m = (m + k).replace(/^0+/, '');
   ui.g.monto = m.slice(0, 10);
   const el = document.getElementById('gMonto');
-  if (el) { el.textContent = formatARS(Number(ui.g.monto || 0)); el.classList.remove('tic'); void el.offsetWidth; el.classList.add('tic'); }
+  if (el) el.value = miles(ui.g.monto);
+  compTxt();
 }
 function saveGasto(id) {
   const amount = Number(ui.g && ui.g.monto);
-  if (!amount) { toast('Poné el monto con el teclado'); return; }
+  if (!amount) { toast('Poné el monto'); const m = sheet.querySelector('#gMonto'); if (m) m.focus(); return; }
   let cat = pressed('gcat')[0] || null;
   const nueva = (sheet.querySelector('#gNuevaCat').value || '').trim().slice(0, 20);
   if (nueva) {
@@ -1032,13 +1098,17 @@ function saveGasto(id) {
   }
   const kind = pressed('gkind')[0] || 'gasto';
   if (!cat) cat = kind === 'ingreso' ? 'trabajo' : 'otros';
-  const data = { kind, amount, cat, note: sheet.querySelector('#gNote').value.trim().slice(0, 80), date: sheet.querySelector('#gDate').value || today() };
-  let nuevo = null;
-  if (id) Object.assign(S.expenses.find((e) => e.id === id), data);
-  else { nuevo = { id: newId('g'), created: new Date().toISOString(), ...data }; S.expenses.push(nuevo); }
+  const compartido = !!(window.AG && window.AG.pareja) && kind === 'gasto' && pressed('gcomp')[0] === 'si';
+  const data = { kind, amount, cat, note: sheet.querySelector('#gNote').value.trim().slice(0, 500), date: sheet.querySelector('#gDate').value || today(), compartido };
+  let nuevo = null; let g;
+  if (id) { g = S.expenses.find((e) => e.id === id); Object.assign(g, data); }
+  else { nuevo = g = { id: newId('g'), created: new Date().toISOString(), ...data }; S.expenses.push(nuevo); }
   commit(); closeSheet(); ui.mes = mesDe(data.date); ui.g = null; keepScroll();
+  // Compartido: queda también en "Cuentas con Marty" (y si se le sacó el compartido, se borra de ahí).
+  if (window.AG && window.AG.pareja) { if (compartido) window.AG.cuentaGuardar(g); else if (id) window.AG.cuentaBorrar(id); }
   const c = catDe(cat, S.settings.expenseCats);
-  toast(`${id ? 'Guardado' : 'Anotado'}: ${formatARS(amount)} · ${c.name}`, nuevo ? () => { S.expenses = S.expenses.filter((e) => e !== nuevo); commit(); render(); } : undefined);
+  const extra = compartido ? ` · ${window.AG.pareja.nombreOtra} te debe ${formatARS(Math.round(amount / 2))}` : '';
+  toast(`${id ? 'Guardado' : 'Anotado'}: ${formatARS(amount)} · ${c.name}${extra}`, nuevo ? () => { S.expenses = S.expenses.filter((e) => e !== nuevo); commit(); if (compartido) window.AG.cuentaBorrar(nuevo.id); render(); } : undefined);
 }
 function budgetSheet(cat) {
   const c = catDe(cat, S.settings.expenseCats);
@@ -1422,7 +1492,15 @@ const actions = {
     const i = S.expenses.findIndex((x) => x.id === el.dataset.id); if (i < 0) return;
     const [x] = S.expenses.splice(i, 1);
     commit(); closeSheet(); keepScroll();
-    toast('Movimiento borrado', () => { S.expenses.splice(i, 0, x); commit(); keepScroll(); });
+    if (x.compartido && window.AG && window.AG.pareja) window.AG.cuentaBorrar(x.id);
+    toast('Movimiento borrado', () => { S.expenses.splice(i, 0, x); commit(); if (x.compartido && window.AG && window.AG.pareja) window.AG.cuentaGuardar(x); keepScroll(); });
+  },
+  cuentas: () => cuentasSheet(),
+  saldar: () => {
+    const P = window.AG && window.AG.pareja; if (!P) return; const b = saldoPareja();
+    if (!b) { toast('Ya están a mano'); return; }
+    if (!confirm(b > 0 ? `¿${P.nombreOtra} te pagó ${formatARS(b)}? Queda en cero.` : `¿Le pagaste ${formatARS(-b)} a ${P.nombreOtra}? Queda en cero.`)) return;
+    window.AG.cuentaSaldar(b); closeSheet(); toast('Saldado: quedan a mano 🤝');
   },
   budget: (el) => budgetSheet(el.dataset.id),
   budgetOff: (el) => { delete S.settings.budgets[el.dataset.id]; commit(); closeSheet(); keepScroll(); toast('Tope quitado'); },
@@ -1657,6 +1735,8 @@ function aplicarRemoto() {
   S = remotoPend; remotoPend = null; const y = window.scrollY; render(); window.scrollTo(0, y);
 }
 if (window.AG) window.AG.alCambiar = (nuevo) => { remotoPend = nuevo; aplicarRemoto(); };
+// Cuentas con Marty: cuando ella anota o salda algo, se actualiza sola (si no estás con una hoja abierta).
+if (window.AG) window.AG.alCambiarCuenta = () => { if (ui.tab === 'gastos' && !document.body.classList.contains('open') && !typing()) { const y = window.scrollY; render(); window.scrollTo(0, y); } };
 
 // Para pruebas automáticas
 window.__rutina = { get S() { return S; }, get cal() { return cal; }, ui, render, analyze, today, importar };

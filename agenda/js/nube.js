@@ -17,6 +17,10 @@
   const hoy = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
   const masMin = (h, m) => { const [a, b] = String(h || "00:00").split(":").map(Number); const t = Math.min(23 * 60 + 59, a * 60 + b + m); return `${pad(Math.floor(t / 60))}:${pad(t % 60)}`; };
   const COLOR_EV = "#2B7FD9";
+  // ---------- Gabriel y Marty (cada uno con su usuario y su agenda; los gastos compartidos en cuentas/pareja/movs) ----------
+  // El mail de Marty también tiene que estar en firestore.rules (función esMarty).
+  const MARTY = { email: "", nombre: "Marty" };
+  const quien = (email) => { const e = String(email || "").toLowerCase(); if (e && e === String(window.OWNER_EMAIL || "").toLowerCase()) return "gabriel"; if (e && MARTY.email && e === MARTY.email.toLowerCase()) return "marty"; return null; };
 
   // ---------- Si Firestore se traba en el iPhone, recargar ----------
   const trabado = (e) => /INTERNAL ASSERTION FAILED|Unexpected state/i.test(String((e && (e.message || (e.reason && e.reason.message) || e.reason)) || e || ""));
@@ -58,6 +62,7 @@
     const g = { id, kind: x.tipo === "ingreso" ? "ingreso" : "gasto", amount: Number(x.monto) || 0, cat, note: x.texto || "", date: x.fecha || hoy(),
       created: x.created || (x.creado ? new Date(x.creado).toISOString() : (x.fecha || hoy()) + "T12:00") };
     if (x.medio) g.medio = x.medio;
+    if (x.compartido) g.compartido = true;
     return g;
   }
   function diasEv(x) {
@@ -111,6 +116,7 @@
     const x = { ...(raw[g.id] || {}) };
     Object.assign(x, { tipo: g.kind === "ingreso" ? "ingreso" : "gasto", monto: Number(g.amount) || 0, texto: g.note || "", cat: g.cat || "otros", fecha: g.date || hoy(), created: g.created || "" });
     if (g.medio) x.medio = g.medio;
+    if (g.compartido) x.compartido = true; else delete x.compartido;
     if (!x.creado) x.creado = Date.now();
     return x;
   }
@@ -167,6 +173,25 @@
       }
     });
   };
+  // ---------- Cuentas con Marty ----------
+  // Cada gasto compartido es un documento con el mismo id que el gasto de quien lo pagó (uid_idGasto).
+  // "Saldar" agrega un movimiento de pago que deja el saldo en cero.
+  const movs = () => db.collection("cuentas/pareja/movs");
+  AG.cuentaMovs = [];
+  AG.cuentaGuardar = function (g) {
+    if (!db || !uid || !AG.pareja) return;
+    movs().doc(`${uid}_${g.id}`).set(limpio({ tipo: "gasto", fecha: g.date || hoy(), texto: g.note || "", monto: Number(g.amount) || 0, cat: g.cat || "otros", pago: AG.pareja.yo, autor: uid, creado: g.created || new Date().toISOString() }))
+      .catch((e) => { console.error(e); aviso("No se pudo guardar en Cuentas con " + AG.pareja.nombreOtra + "."); });
+  };
+  AG.cuentaBorrar = function (gid) { if (!db || !uid) return; movs().doc(`${uid}_${gid}`).delete().catch((e) => console.error(e)); };
+  AG.cuentaSaldar = function (b) {
+    if (!db || !uid || !AG.pareja || !b) return;
+    movs().add({ tipo: "saldo", fecha: hoy(), monto: Math.abs(b), de: b > 0 ? AG.pareja.otra : AG.pareja.yo, autor: uid, creado: new Date().toISOString() }).catch((e) => { console.error(e); aviso("No se pudo saldar. Revisá la conexión."); });
+  };
+  function escucharCuenta() {
+    movs().onSnapshot((s) => { AG.cuentaMovs = s.docs.map((d) => ({ id: d.id, ...d.data() })); if (AG.alCambiarCuenta) AG.alCambiarCuenta(); }, (e) => console.error(e));
+  }
+
   AG.guardarPlan = async function (datos) {
     if (!db || !uid) return;
     await db.doc(`agenda/${uid}/items/_avisos`).set(limpio({ tipo: "rutina-avisos", plan: datos.plan || [], hechos: datos.hechos || {}, actualizado: Date.now() }));
@@ -208,12 +233,15 @@
   // ---------- Entrar ----------
   function pantallaLogin(msg) {
     $("#app").innerHTML = `<div class="ag-login"><form id="fLogin">
-      <div class="brand">Mi Agenda</div><h1>Hola, Gabriel</h1>
-      <p class="muted">Entrá con la misma cuenta de Clases de Pádel.</p>
+      <div class="brand">Mi Agenda</div><h1>Hola</h1>
+      <p class="muted">Gabi: entrá con la misma cuenta de Clases de Pádel. Marty: entrá con Google.</p>
+      <button type="button" class="btn block" id="lgG">Entrar con Google</button>
       <div class="field"><label for="lgU">Mail</label><input class="input" id="lgU" type="email" autocomplete="username" value="${esc(window.OWNER_EMAIL || "")}" required></div>
       <div class="field"><label for="lgP">Contraseña</label><input class="input" id="lgP" type="password" autocomplete="current-password" required></div>
       <p class="ag-err">${esc(msg || "")}</p>
       <button class="btn primary block" id="lgBtn">Entrar</button></form></div>`;
+    $("#lgG").onclick = async () => { try { const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: "select_account" }); await firebase.auth().signInWithPopup(p); }
+      catch (er) { if (er && er.code !== "auth/popup-closed-by-user") $(".ag-err").textContent = er.code === "auth/operation-not-allowed" ? "Falta habilitar la entrada con Google en Firebase." : "No se pudo entrar con Google."; } };
     $("#fLogin").onsubmit = async (e) => {
       e.preventDefault(); const b = $("#lgBtn"); b.disabled = true; b.textContent = "Entrando…";
       try { await firebase.auth().signInWithEmailAndPassword($("#lgU").value.trim(), $("#lgP").value); }
@@ -231,8 +259,11 @@
     firebase.auth().onAuthStateChanged((u) => {
       if (unsub) { unsub(); unsub = null; }
       if (!u) { uid = null; if (arranco) location.reload(); else pantallaLogin(); return; }
-      if (window.OWNER_EMAIL && u.email !== window.OWNER_EMAIL) { firebase.auth().signOut(); pantallaLogin("Esta agenda es solo para la cuenta de Gabriel."); return; }
+      const yo = quien(u.email);
+      if (window.OWNER_EMAIL && !yo) { firebase.auth().signOut(); pantallaLogin("Esta agenda es solo para Gabi y Marty."); return; }
       uid = u.uid; cargando();
+      AG.pareja = yo === "marty" ? { yo: "marty", otra: "gabriel", nombreOtra: "Gabi" } : { yo: "gabriel", otra: "marty", nombreOtra: MARTY.nombre };
+      escucharCuenta();
       unsub = db.collection(`agenda/${uid}/items`).onSnapshot({ includeMetadataChanges: false }, (snap) => {
         let cambio = false;
         for (const ch of snap.docChanges()) {

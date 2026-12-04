@@ -94,7 +94,7 @@ const paqPrecio=a=>Number((a.paquete||{}).precio)>0?Number(a.paquete.precio):paq
 function paqTxt(a,vos=false){ const r=paqRestan(a);
   if(r>0) return `${vos?"Te ":"Le "}${r===1?"queda":"quedan"} ${r} clase${r===1?"":"s"}${vos?" de tu paquete":""}`;
   if(r===0) return vos?"Se terminó tu paquete":"Se terminó el paquete";
-  return `${vos?"Usaste":"Usó"} ${-r} clase${r===-1?"":"s"} de más`; }
+  return vos?`Falta pagar tu paquete (usaste ${-r})`:`Debe el paquete (usó ${-r})`; }
 /* ---------- Clase extra: viene a un turno fuera de su día sin tener nada para recuperar, y se cobra aparte ----------
    Es una reserva "recupera" con extra:true: ocupa el lugar igual, pero no descuenta clases para recuperar.
    Se cobra en la cuota del MES SIGUIENTE (ej. una clase extra del 2/12 va en la cuota de enero).
@@ -377,6 +377,9 @@ function openCfg(){
   const t=k=>esc(tpl(k));
   openSheet(`<form id="fC" style="display:grid;gap:14px"><h2 class="disp">Ajustes</h2>
     <div class="field"><label for="cAlias">Alias para transferencias</label><input id="cAlias" value="${esc(S.cfg.alias)}" placeholder="ej: gabriel.padel.mp"><span class="small muted">Si lo cargás, se agrega solo al mensaje de cobro.</span></div>
+    <div class="two"><div class="field"><label for="cPrecioL">Precio por clase · página</label><input id="cPrecioL" type="number" inputmode="numeric" min="0" step="500" value="${Number(S.cfg.precioLanding)||""}" placeholder="25000"></div>
+      <div class="field"><label for="cPromoL">Promo 1er mes · página</label><input id="cPromoL" type="number" inputmode="numeric" min="0" step="500" value="${Number(S.cfg.promoLanding)||""}" placeholder="Sin promo"></div></div>
+    <span class="small muted" style="margin-top:-6px">Para los que se anotan solos desde clases-padel.web.app. La promo es el precio por clase del primer mes (vacío = sin promo).</span>
     <div class="field"><label for="cObj">Objetivo de horas por mes (profes)</label><input id="cObj" type="number" inputmode="numeric" min="0" value="${S.cfg.objetivoHoras||""}" placeholder="Si lo dejás vacío, el objetivo es superar el mes pasado"></div>
     <button type="button" class="mini" data-act="modoProfe" style="justify-self:start">Ver la app como la ve Esteban</button>
     ${cfgExtraHTML()}
@@ -432,6 +435,9 @@ function pendDuenoHTML(){ const it=[]; const mAct=mesKey(now); escucharAsMes(mAc
     if(pc===hoyISO) item("#13834f",`<b>${esc(a.nombre)}</b> tiene hoy su <b>primera clase</b> (${hs})`,"");
     else if(pc<hoyISO&&!a.charlaOk&&pc>=toISO(new Date(now.getFullYear(),now.getMonth(),now.getDate()-10))){ const url=waURL(a.tel,`Hola ${nombreCorto(a.nombre)}! ¿Qué te pareció la clase? 🎾`);
       item("#13834f",`Preguntale a <b>${esc(a.nombre)}</b> qué le pareció la primera clase (${fmtCorto(pc)})`,`<span style="display:flex;gap:6px">${url?`<a class="mini" href="${url}" target="_blank" rel="noopener">WhatsApp</a>`:""}<button class="mini" data-act="charlaOk" data-id="${a.id}">Listo</button></span>`); } });
+  // 1c) Pedidos de primera clase desde la página: Gabriel los confirma (o no)
+  (S.nuevosPend||[]).filter(v=>v.reserva).sort((x,y)=>(x.reserva.fecha+x.reserva.hora).localeCompare(y.reserva.fecha+y.reserva.hora)).forEach(v=>{ const r=v.reserva; const t=turnosGrilla(r.club).find(x=>x.dia===Number(r.dia)&&x.hora===r.hora); const url=waURL(v.tel,`Hola ${nombreCorto(v.nombre)}! Soy Gabriel, de las clases de pádel. Vi que pediste tu primera clase el ${fmtCorto(r.fecha)} a las ${r.hora}.`);
+    item("#13834f",`📝 <b>${esc(v.nombre)}</b> pide su primera clase · <b>${fmtCorto(r.fecha)} ${r.hora}</b> · ${clubN(r.club)} · nivel ${esc(v.nivel||"?")}${t?` · hoy hay ${t.al.length}/${CUPO} fijos`:""}`,`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="mini go" data-act="nvOk" data-uid="${v.id}">Confirmar</button><button class="mini" data-act="nvNo" data-uid="${v.id}">No puedo</button>${url?`<a class="mini" href="${url}" target="_blank" rel="noopener">WhatsApp</a>`:""}</span>`); });
   // 2) Avisos de alumnos sin ver
   const nAv=S.avisos.filter(v=>!v.visto&&!S.vistos[v.id]).length;
   if(nAv) item("var(--k-amb)",`<b>${nAv} aviso${nAv===1?"":"s"}</b> de alumnos sin ver`,`<a class="mini" href="#secAvisos">Ver</a>`);
@@ -1419,8 +1425,18 @@ function vCaptar(){
     <p class="small muted" style="margin:0">${act.length} en seguimiento · <b style="color:var(--ink)">${ganados.length}</b> se sumaron en ${mesSolo(S.mes)} · <b style="color:var(--ok)">${libres}</b> lugares libres en tus turnos</p>
   </section>
   ${!L.length?`<div class="empty" style="margin-top:14px">Anotá acá a cada persona que pregunta por clases. Ponele una fecha para volver a escribirle y aparece en <b>Hoy</b> cuando toque.</div>`:""}
-  ${ETAPAS.map(et=>{const g=L.filter(l=>l.estado===et.k).sort((a,b)=>(a.proximo||"9")<(b.proximo||"9")?-1:1);return g.length?`<section class="sec"><div class="sec-head"><h3>${et.l}</h3><span class="small muted num">${g.length}</span></div><div class="list">${g.map(leadRow).join("")}</div></section>`:""}).join("")}`;
+  ${ETAPAS.map(et=>{const g=L.filter(l=>l.estado===et.k).sort((a,b)=>(a.proximo||"9")<(b.proximo||"9")?-1:1);return g.length?`<section class="sec"><div class="sec-head"><h3>${et.l}</h3><span class="small muted num">${g.length}</span></div><div class="list">${g.map(leadRow).join("")}</div></section>`:""}).join("")}
+  ${[["no_vino",["no_vino","sin_respuesta"],"No vinieron o no contestaron"],["no_siguio",["no_siguio"],"Fueron y no siguieron"]].map(([seg,es,tit])=>{ const g=L.filter(l=>es.includes(l.estado)); if(!g.length) return ""; const conApp=g.filter(l=>l.uid).length;
+    return `<section class="sec"><div class="sec-head"><h3>${tit}</h3><span class="small muted num">${g.length}</span></div>
+      ${conApp?`<button class="mini go" data-act="promoNueva" data-seg="${seg}" style="justify-self:start">📣 Mandar promo (${conApp} con la app)</button>`:""}
+      <div class="list">${g.map(leadRow).join("")}</div></section>`; }).join("")}`;
 }
+// Promo por notificación a los que se anotaron desde la página (la manda el proceso automático en unos minutos).
+function openPromo(seg){ const n=(S.leads||[]).filter(l=>l.uid&&(seg==="no_vino"?["no_vino","sin_respuesta"]:["no_siguio"]).includes(l.estado)).length;
+  openSheet(`<div style="display:grid;gap:4px"><span class="flabel">Promo por notificación</span><h2 class="disp">${seg==="no_vino"?"A los que no vinieron":"A los que no siguieron"}</h2><span class="small muted">Le llega a ${n} persona${n===1?"":"s"} que tiene${n===1?"":"n"} la app. Usá {nombre} para poner su nombre.</span></div>
+    <div class="field"><label for="prT">Título</label><input id="prT" maxlength="60" value="${seg==="no_vino"?"Tu primera clase te sigue esperando 🎾":"Volvé a la cancha 🎾"}"></div>
+    <div class="field"><label for="prC">Mensaje</label><textarea id="prC" rows="3" maxlength="200">${seg==="no_vino"?"{nombre}, todavía tenés tu primera clase: si no te gusta, no pagás. Entrá a la app y elegí el día.":"{nombre}, este mes el primer mes sale con promo. Entrá a la app y elegí tu horario."}</textarea></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button class="mini" data-act="close">Cancelar</button><button class="mini go" data-act="promoOk" data-seg="${seg}">Mandar</button></div>`); }
 
 const TAB_ICON={
   hoy:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M5 9c4 2 10 2 14 0M5 15c4-2 10-2 14 0"/></svg>',
@@ -1436,31 +1452,31 @@ TAB_ICON.esteban='<svg viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="3.5"/><pa
 const TAB_LBL={plata:"Mis gastos",hoy:"Hoy",alumnos:"Alumnos",agenda:"Agenda",recuperar:"Recuperar",gestion:"Gestión",dinero:"Plata",equipo:"Equipo",admin:"Admin",inicio:"Inicio",semana:"Agenda",asist:"Asistencia",horas:"Mis horas",esteban:"Esteban"};
 const tabsDe=()=> S.modo==="profe" ? ["horas","agenda","asist","recuperar","plata"] : ["inicio","alumnos","asist","semana","dinero"];
 function renderTabs(){ const t=tabsDe(); const nav=$("#tabs"); nav.style.gridTemplateColumns=`repeat(${t.length},1fr)`;
-  const sel=k=>S.tab===k||(k==="alumnos"&&S.tab==="recuperar"&&S.modo!=="profe");
+  const sel=k=>S.tab===k||(k==="alumnos"&&(S.tab==="recuperar"||S.tab==="captar")&&S.modo!=="profe");
   nav.innerHTML=t.map(k=>`<button class="tab" role="tab" data-tab="${k}" aria-selected="${sel(k)}">${TAB_ICON[k]}${TAB_LBL[k]}</button>`).join(""); }
 function render(){
   if(S.modo!=="profe"){ if(S.tab==="gestion"||S.tab==="esteban"||S.tab==="equipo") S.tab="admin"; if(S.tab==="agenda") S.tab="hoy"; }
   if(S.modo!=="profe"&&S.esOwner&&!render._ini){ render._ini=1; S.tab="inicio"; }
-  if(!tabsDe().includes(S.tab)&&!(S.modo!=="profe"&&["asist","recuperar","hoy","admin"].includes(S.tab))) S.tab=tabsDe()[0];
+  if(!tabsDe().includes(S.tab)&&!(S.modo!=="profe"&&["asist","recuperar","hoy","admin","captar"].includes(S.tab))) S.tab=tabsDe()[0];
 
   if(S.modo==="profe"){ S.club="JUMP"; S.asClub="JUMP"; }
   renderTabs(); $("#cfgBtn").hidden=!S.esOwner; objBar();
-  document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===S.tab||(b.dataset.tab==="alumnos"&&S.tab==="recuperar"&&S.modo!=="profe")));
+  document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===S.tab||(b.dataset.tab==="alumnos"&&(S.tab==="recuperar"||S.tab==="captar")&&S.modo!=="profe")));
   document.querySelectorAll("#clubs .chip").forEach(b=>b.setAttribute("aria-pressed",b.dataset.club===S.club));
   $("#fab").hidden=S.modo==="profe"||S.tab!=="alumnos";
-  const subAl=S.modo!=="profe"&&(S.tab==="alumnos"||S.tab==="recuperar");
+  const subAl=S.modo!=="profe"&&(S.tab==="alumnos"||S.tab==="recuperar"||S.tab==="captar");
   { const fa=$("#fabAs"); if(fa) fa.hidden=true; }
   $("#clubs").hidden=S.modo==="profe"||!["alumnos","agenda","recuperar","hoy"].includes(S.tab);
   $("#staffApp").dataset.tab=S.tab; // pc.css acomoda cada pestaña en la compu
   { const w=S.esOwner&&S.modo!=="profe"; $("#staffApp").classList.toggle("w",w); $("#staffApp").classList.toggle("w-home",w&&S.tab==="inicio");
-    const wm=document.querySelector("#staffApp .wm"); if(wm) wm.textContent=w?({inicio:"Inicio",hoy:"Clases",asist:"Asistencia",alumnos:"Alumnos",recuperar:"Recuperar",dinero:"Mi plata",admin:"Administración",semana:"Agenda"})[S.tab]||"Clases de Pádel":"Clases de Pádel"; }
+    const wm=document.querySelector("#staffApp .wm"); if(wm) wm.textContent=w?({inicio:"Inicio",hoy:"Clases",asist:"Asistencia",alumnos:"Alumnos",recuperar:"Recuperar",dinero:"Mi plata",admin:"Administración",semana:"Agenda",captar:"Interesados"})[S.tab]||"Clases de Pádel":"Clases de Pádel"; }
   let html="";
   if(S.dbState==="sin-db") html+=`<div class="notice">No se pudo conectar con la base de datos. Revisá tu conexión y volvé a abrir la app.</div>`;
   else if(S.dbState==="cargando") html+=`<p class="small muted" style="margin:16px 0 0">Cargando tus alumnos…</p>`;
   if(S.tab==="asist"||(S.modo==="profe"&&S.asFecha===hoyISO)) subAsist();
   if(S.modo==="profe") html+=`<div class="notice" style="background:var(--surface-2);color:var(--muted);margin:0 0 12px">${S.esOwner?'Estás viendo los datos reales de Esteban. Lo que cambies acá se guarda en su cuenta. <button class="linkish" data-act="modoOwner">Volver a la tuya</button>':"Jump · vista de profe · <button class=\"linkish\" data-act=\"salir\">Cerrar sesión</button>"}</div>`;
-  html+=({hoy:vHoy,alumnos:vAlumnos,agenda:vAgenda,recuperar:vRecuperar,asist:vAsist,horas:vHoras,plata:vPlata,esteban:vEsteban,gestion:vGestion,dinero:vDinero,admin:vAdmin,inicio:vInicioG,semana:vSemana})[S.tab]();
-  if(subAl) html=`<div class="seg al-sub" role="group" aria-label="Sección"><button type="button" class="seg-b" data-act="tab" data-t="alumnos" aria-pressed="${S.tab==="alumnos"}">Lista</button><button type="button" class="seg-b" data-act="tab" data-t="recuperar" aria-pressed="${S.tab==="recuperar"}">Recuperar${(()=>{ const n=activos().reduce((t,a)=>t+recN(a),0); return n?` · ${n}`:""; })()}</button><button type="button" class="seg-b" data-act="libres">Lugares libres</button></div>`+html;
+  html+=({hoy:vHoy,alumnos:vAlumnos,agenda:vAgenda,recuperar:vRecuperar,asist:vAsist,horas:vHoras,plata:vPlata,esteban:vEsteban,gestion:vGestion,dinero:vDinero,admin:vAdmin,inicio:vInicioG,semana:vSemana,captar:vCaptar})[S.tab]();
+  if(subAl) html=`<div class="seg al-sub" role="group" aria-label="Sección" style="grid-template-columns:repeat(4,minmax(0,1fr))"><button type="button" class="seg-b" data-act="tab" data-t="alumnos" aria-pressed="${S.tab==="alumnos"}">Lista</button><button type="button" class="seg-b" data-act="tab" data-t="recuperar" aria-pressed="${S.tab==="recuperar"}">Recuperar${(()=>{ const n=activos().reduce((t,a)=>t+recN(a),0); return n?` · ${n}`:""; })()}</button><button type="button" class="seg-b" data-act="libres">Lugares libres</button><button type="button" class="seg-b" data-act="tab" data-t="captar" aria-pressed="${S.tab==="captar"}">Interesados${(()=>{ const n=(S.leads||[]).filter(l=>["nuevo","contactado","prueba"].includes(l.estado)).length; return n?` · ${n}`:""; })()}</button></div>`+html;
   const focused=document.activeElement&&document.activeElement.id==="q";
   // Mientras escribís en el buscador, se actualiza solo la lista: el campo no se toca (en el celu redibujarlo traba el teclado).
   if(focused&&S.tab==="alumnos"){ const tmp=document.createElement("div"); tmp.innerHTML=html; const nq=tmp.querySelector("#q"), lq=$("#q");
@@ -2042,6 +2058,20 @@ document.addEventListener("click",async e=>{
     case "turnoCat": if(S.modo==="profe"&&b.dataset.club!=="JUMP") break; openTurnoCat(b.dataset.club,Number(b.dataset.dia),b.dataset.hora); break;
     case "turnoCatOk": guardarTurnoCat(b); break;
     case "paqPago": if(A) openPaq(A); break;
+    case "promoNueva": openPromo(b.dataset.seg); break;
+    // Confirmar el pedido de primera clase: ocupa el lugar en el turno (como una prueba) y se le avisa a la persona.
+    case "nvOk": { const uid=b.dataset.uid; b.disabled=true; const FV=firebase.firestore.FieldValue;
+      const ok=await safe(()=>S.db.runTransaction(async tx=>{ const ref=S.db.doc("nuevos/"+uid); const s=await tx.get(ref); const x=s.data(); if(!x||x.estado!=="pendiente"||!x.reserva) throw new Error("Ese pedido ya no está pendiente.");
+        const r=x.reserva, hh=r.hora.replace(":",""), exId=`nv_${uid}_${r.fecha}_${hh}`;
+        tx.set(S.db.doc("extras/"+exId),{club:r.club,fecha:r.fecha,hora:r.hora,hhmm:hh,dia:Number(r.dia),tipo:"prueba",nombre:String(x.nombre||"").slice(0,40),tel:x.tel||"",uid,primera:true,creado:FV.serverTimestamp()});
+        tx.set(S.db.doc(`cupos/${r.club}_${r.fecha}_${hh}`),{club:r.club,fecha:r.fecha,hora:r.hora,dia:Number(r.dia),rec:FV.increment(1)},{merge:true});
+        tx.update(ref,{estado:"reservada",extraId:exId,confirmado:FV.serverTimestamp(),reservas:(Number(x.reservas)||0)+1,avisado:FV.delete(),preguntado:FV.delete(),recordado:FV.delete(),error:FV.delete()});
+        tx.set(S.db.doc("interesados/"+uid),{estado:"prueba",nota:`Primera clase confirmada: ${fmtCorto(r.fecha)} ${r.hora} · ${clubN(r.club)} · nivel ${x.nivel||"?"}`,actualizado:FV.serverTimestamp()},{merge:true}); }));
+      if(ok) toast("Confirmada: le llega el aviso en unos minutos"); else b.disabled=false; break; }
+    case "nvNo": { const uid=b.dataset.uid; const m=prompt("¿Por qué? (le llega a la persona; podés dejarlo vacío)","Ese horario está completo");
+      if(m===null) break; if(await safe(()=>S.db.doc("nuevos/"+uid).set({estado:"sin_lugar",error:(m.trim()||"Gabriel no puede ese horario").slice(0,120)},{merge:true}))) toast("Listo: le pedimos que elija otro horario"); break; }
+    case "promoOk": { const t=($("#prT").value||"").trim(), c=($("#prC").value||"").trim(); if(!c){ toast("Escribí el mensaje"); break; }
+      if(await safe(()=>S.db.collection("promos").add({titulo:t.slice(0,60),cuerpo:c.slice(0,200),segmento:b.dataset.seg,notificado:false,creado:firebase.firestore.FieldValue.serverTimestamp()}))){ closeSheet(); toast("Promo en camino: sale en unos minutos"); } break; }
     case "paqOk": if(A&&esPaquete(A)){ const n=paqClases(A), monto=Number(($("#paqMonto")||{}).value)||paqPrecio(A); const id="m"+Date.now().toString(36);
       if(await safe(()=>colA().doc(A.id).set(paqCompraData(id,{clases:n,monto,mes:mesKey(now),fecha:hoyISO,manual:true}),{merge:true}))){ closeSheet(); toast(`${A.nombre}: pagó el paquete de ${n} · ${money(monto)}`,()=>colA().doc(A.id).set({paquete:{compras:{[id]:firebase.firestore.FieldValue.delete()}}},{merge:true})); } } break;
     case "paqBorrar": if(A&&b.dataset.c&&confirm("¿Borrar este pago de paquete? Se le restan esas clases.")){ if(await safe(()=>colA().doc(A.id).set({paquete:{compras:{[b.dataset.c]:firebase.firestore.FieldValue.delete()}}},{merge:true}),"Pago borrado")) closeSheet(); } break;
@@ -2188,7 +2218,7 @@ document.addEventListener("submit",async e=>{
     if(await safe(()=>colA().doc(a.id).update({pagos:{[S.mes]:patch}}),v===base?"Vuelve al monto calculado":`${a.nombre}: paga ${money(v)} en ${mesSolo(S.mes)}`)) closeSheet();
   }
   if(f.id==="fC"){
-    const data={alias:$("#cAlias").value.trim(),objetivoHoras:Number($("#cObj").value)||0,tpl:{cobro:$("#cCobro").value.trim()||TPL_DEF.cobro,lluvia:$("#cLluvia").value.trim()||TPL_DEF.lluvia,recupera:$("#cRec").value.trim()||TPL_DEF.recupera}};
+    const data={alias:$("#cAlias").value.trim(),precioLanding:Number(($("#cPrecioL")||{}).value)||0,promoLanding:Number(($("#cPromoL")||{}).value)||0,objetivoHoras:Number($("#cObj").value)||0,tpl:{cobro:$("#cCobro").value.trim()||TPL_DEF.cobro,lluvia:$("#cLluvia").value.trim()||TPL_DEF.lluvia,recupera:$("#cRec").value.trim()||TPL_DEF.recupera}};
     if(await safe(()=>S.db.doc("config/general").update({...S.cfg,...data}),"Guardado")) closeSheet();
   }
 });

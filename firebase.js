@@ -47,9 +47,10 @@ function mostrarLogin(modo = "entrar") {
       <p class="small" id="lgErr" style="margin:0;color:var(--warn);min-height:1em">${esc(msgLogin)}</p>
       <button class="btn pri" id="lgBtn">${dueño ? "Crear cuenta" : "Ingresar"}</button>
     </form>
-    ${dueño ? `<button class="linkish" id="lgSwitch" style="justify-self:center">Ya tengo cuenta</button>` : ""}
+    ${dueño ? `<button class="linkish" id="lgSwitch" style="justify-self:center">Ya tengo cuenta</button>` : `<button class="linkish" id="lgGoogle" style="justify-self:center;font-size:12px">¿Te anotaste desde la página? Entrá con Google</button>`}
   </div>`);
   msgLogin = "";
+  { const g = document.getElementById("lgGoogle"); if (g) g.onclick = () => { if (typeof entrarConGoogle === "function") entrarConGoogle(); }; }
   const sw = document.getElementById("lgSwitch"); if (sw) sw.onclick = () => mostrarLogin("entrar");
   document.getElementById("fLogin").onsubmit = async e => {
     e.preventDefault();
@@ -116,8 +117,11 @@ window.addEventListener("error", e => { if (firestoreTrabado(e.error || e.messag
   firebase.firestore.DocumentReference.prototype.update = function (d) { return this.set(d, { merge: true }); };
   fauth = firebase.auth();
   pantalla(`<div class="login-card" style="text-align:center"><span class="small muted">Cargando…</span></div>`);
+  // Los que vienen de la página (clases-padel.web.app → "Reservá tu primera clase") llegan con ?primera=1.
+  try { if (/[?&]primera=1/.test(location.search)) sessionStorage.setItem("primera", "1"); } catch (e) {}
+  const vieneDePagina = () => { try { return sessionStorage.getItem("primera") === "1"; } catch (e) { return false; } };
   fauth.onAuthStateChanged(async u => {
-    if (!u) { mostrarLogin(); return; }
+    if (!u) { if (vieneDePagina() && typeof mostrarPrimera === "function") mostrarPrimera(); else mostrarLogin(); return; }
     const email = (u.email || "").toLowerCase();
     if (email === window.OWNER_EMAIL) {
       if (!u.emailVerified) { mostrarVerificar(u); return; }
@@ -134,6 +138,9 @@ window.addEventListener("error", e => { if (firestoreTrabado(e.error || e.messag
     let p = await leer();
     // Sin señal no podemos saber si tiene acceso: no lo echamos, le ofrecemos reintentar.
     if (p === undefined) { pantalla(`<div class="login-card" style="text-align:center;display:grid;gap:12px"><span class="small">No se pudo conectar. Revisá la señal.</span><button class="btn pri" onclick="location.reload()">Reintentar</button></div>`); return; }
+    // Entró con Google y todavía no es alumno: es alguien que se anota desde la página (primera clase).
+    const conGoogle = (u.providerData || []).some(x => x && x.providerId === "google.com");
+    if ((!p || !["profe", "alumno"].includes(p.rol)) && conGoogle && typeof iniciarNuevo === "function") return iniciarNuevo(u);
     if (!p || !["profe", "alumno"].includes(p.rol)) { msgLogin = "Este usuario no tiene acceso. Pedile a Gabriel que te lo active."; await fauth.signOut(); return; }
     if (p.rol === "profe") return iniciarStaff(p, u);
     return iniciarPortal(p, u);
@@ -176,7 +183,8 @@ function publicarTurnos() {
 }
 function publicarInfo() {
   if (!S.esOwner) return;
-  const info = { alias: S.cfg.alias || "", telGabriel: S.cfg.telGabriel || "", cupo: CUPO };
+  // precioLanding / promoLanding: precio por clase y promo del primer mes de los que se anotan solos desde la página.
+  const info = { alias: S.cfg.alias || "", telGabriel: S.cfg.telGabriel || "", cupo: CUPO, precioLanding: Number(S.cfg.precioLanding) || 0, promoLanding: Number(S.cfg.promoLanding) || 0 };
   const j = JSON.stringify(info); if (j === ultInfo) return; ultInfo = j;
   fdb.doc("publico/info").set(info).catch(() => { ultInfo = ""; });
 }
@@ -214,6 +222,8 @@ async function iniciarStaff(perfil, u) {
       if (S.equipo[0]) { S.fin = [...(S.finEq[S.equipo[0].id] || [])]; S.horas = { ...S.equipo[0].dias }; S.hVal = { ...S.equipo[0].valores }; S.hMovs = [...S.equipo[0].movs]; }
       vis(); }, () => {});
     db.collection("interesados").onSnapshot(snap => { S.leads = snap.docs.map(d => ({ id: d.id, ...d.data() })); S.loaded.l = true; vis(); }, () => {});
+    // Pedidos de primera clase desde la página (los confirma Gabriel en Inicio → Para resolver).
+    db.collection("nuevos").where("estado", "==", "pendiente").onSnapshot(snap => { S.nuevosPend = snap.docs.map(d => ({ id: d.id, ...d.data() })); vis(); }, () => {});
   }
   { const d = new Date(now); d.setDate(d.getDate() - 8);
     db.collection("reemplazos").where("fecha", ">=", toISO(d)).onSnapshot(snap => { S.reemp = {}; snap.docs.forEach(x => { const r = x.data(); S.reemp[`${r.alumnoId}|${r.fecha}|${r.hora}`] = r; }); vis(); }, () => {}); }

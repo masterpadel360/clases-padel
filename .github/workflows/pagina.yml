@@ -1,0 +1,30 @@
+# Publica la página (landing) + la app en Firebase Hosting: https://clases-padel.web.app
+# La landing va en la raíz y la app en /app/ (la misma app que en GitHub Pages, que sigue funcionando igual).
+name: Publicar página
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Armar el sitio
+        run: |
+          mkdir -p _site/app
+          rsync -a --exclude '.git' --exclude '.github' --exclude '_site' --exclude 'landing' --exclude 'scripts' --exclude 'cloudflare' \
+            --exclude 'firestore.rules' --exclude 'firebase.json' --exclude '*.md' ./ _site/app/
+          cp -r landing/. _site/
+      - name: Publicar en Firebase Hosting
+        env:
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
+        run: |
+          echo "$FIREBASE_SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          PROYECTO=$(node -e "console.log(JSON.parse(process.env.FIREBASE_SA).project_id)")
+          npx -y firebase-tools@13 hosting:sites:create clases-padel --project "$PROYECTO" --non-interactive || echo "El sitio ya existe (o no hay permiso para crearlo)"
+          npx -y firebase-tools@13 deploy --only hosting --project "$PROYECTO" --non-interactive
