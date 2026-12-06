@@ -47,8 +47,17 @@ async function topeRecuperar(alumnoId) {
   return db.runTransaction(async tx => { const s = await tx.get(ref); const n = (s.exists && s.data().n) || 0; if (n >= 2) return false; tx.set(ref, { n: n + 1 }); return true; });
 }
 
+/* ---------- Tareas pesadas (leen mucha asistencia): como mucho una vez por hora ----------
+   Firebase gratis permite 50.000 lecturas por día. Este proceso corre cada 10 minutos: si las tareas que leen
+   semanas de asistencia corrieran siempre, a la noche se agota el límite y la app deja de andar hasta las 5. */
+const pesadasRef = db.doc("recordatorios/_pesadas");
+const pesadas = (await pesadasRef.get()).data() || {};
+const tocaPesada = (k, min = 55) => !pesadas[k] || !pesadas[k].toMillis || ahora.getTime() - pesadas[k].toMillis() > min * 60e3;
+const marcarPesada = k => pesadasRef.set({ [k]: admin.firestore.Timestamp.fromDate(ahora) }, { merge: true });
+
 /* ---------- 00) Paquetes de clases: contar las clases usadas (asistencia "vino" desde que arrancó el paquete) ---------- */
-try {
+if (tocaPesada("paquetes")) try {
+  await marcarPesada("paquetes");
   const paqs = (await db.collection("alumnos").where("paquete.clases", ">", 0).get()).docs;
   if (paqs.length) {
     const desdeMin = paqs.map(d => d.data().paquete.desde || hoy).sort()[0];
@@ -211,7 +220,8 @@ try {
    (vino a su clase o a recuperar). Las clases sin asistencia tomada y las suspendidas no cuentan. Una vez por racha. */
 try {
   const hAR = ar.getUTCHours();
-  if (hAR >= 9 && hAR < 22 && staff.length) {
+  if (hAR >= 10 && hAR <= 22 && staff.length && tocaPesada("racha")) {
+    await marcarPesada("racha");
     let d0 = sumarDias(hoy, -42); if (d0 < "2026-11-01") d0 = "2026-11-01";
     const asis = {}; (await db.collection("asistencia").where("fecha", ">=", d0).get()).docs.forEach(x => { const v = x.data(); asis[`${v.fecha}_${v.club}`] = v.marcas || {}; });
     const avs = (await db.collection("avisos").where("fecha", ">=", d0).get()).docs.map(x => x.data()).filter(v => v.tipo === "ausencia");
@@ -450,16 +460,26 @@ if (alumnosConApp.length) {
 }
 /* ---------- 4b) Al profe (Jump y sus clases en Espacio): 15 minutos antes de cada clase, quién viene ---------- */
 const CLUB_P = { JUMP: "Jump", ESPACIO_E: "Espacio" };
+// Lo que se lee para los dos grupos de Esteban se lee UNA vez por pasada (para no gastar lecturas de Firebase).
+let DATOS_4B = null;
+const datos4b = async () => DATOS_4B || (DATOS_4B = {
+  avs: (await db.collection("avisos").where("fecha", "==", hoy).get()).docs.map(d => d.data()),
+  alumnos: (await db.collection("alumnos").get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.activo !== false && !(a.inicio && a.inicio > hoy)),
+  susp: ((await db.doc("publico/suspendidas").get()).data() || {}).t || {},
+  reemp: (await db.collection("reemplazos").where("fecha", "==", hoy).get()).docs.map(d => d.data()),
+  extras: (await db.collection("extras").where("fecha", "==", hoy).get()).docs.map(d => d.data()),
+});
 for (const CJ of DE_ESTEBAN) try {
   const profesJ = Object.entries(tokens).filter(([, t]) => t.rol === "profe" && t.tokens && t.tokens.length).map(([uid]) => uid);
-  const dowHoy = diaSemana(hoy);
-  if (profesJ.length && dowHoy >= 1 && dowHoy <= 5) {
-    const nowMs = ahora.getTime();
-    const avsHoy = (await db.collection("avisos").where("fecha", "==", hoy).get()).docs.map(d => d.data()).filter(v => v.club === CJ);
-    const alumnosJ = (await db.collection("alumnos").get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(a => a.activo !== false && !(a.inicio && a.inicio > hoy));
-    const susp = ((await db.doc("publico/suspendidas").get()).data() || {}).t || {};
-    const reemp = (await db.collection("reemplazos").where("fecha", "==", hoy).get()).docs.map(d => d.data()).filter(r => r.club === CJ);
-    const extras = (await db.collection("extras").where("fecha", "==", hoy).get()).docs.map(d => d.data()).filter(x => x.club === CJ);
+  const dowHoy = diaSemana(hoy); const hJ = ar.getUTCHours();
+  // Solo de 9 a 23 (las clases son de tarde; a la mañana sale la jornada). De noche no lee nada.
+  if (profesJ.length && dowHoy >= 1 && dowHoy <= 5 && hJ >= 9 && hJ < 23) {
+    const nowMs = ahora.getTime(); const D4 = await datos4b();
+    const avsHoy = D4.avs.filter(v => v.club === CJ);
+    const alumnosJ = D4.alumnos;
+    const susp = D4.susp;
+    const reemp = D4.reemp.filter(r => r.club === CJ);
+    const extras = D4.extras.filter(x => x.club === CJ);
     const nom0 = a => { const p = String(a.nombre || "").trim().split(/\s+/); return primerNombre(p[0]) + (p[1] ? " " + p[1][0].toUpperCase() + "." : ""); };
     // Alumnos nuevos (igual que en la app): si arranca del 1 al 14 es nuevo ese mes; si arranca después, hasta fin del mes siguiente.
     const arranque = a => a.antiguo ? "" : (a.inicio || "");
