@@ -2,8 +2,8 @@
 # La landing va en la raíz y la app en /app/ (la misma app que en GitHub Pages, que sigue funcionando igual).
 name: Publicar página
 on:
-  push:
-    branches: [main]
+  # Manual por ahora: en Firebase faltan los permisos del sitio. Cuando estén, volver a poner "push: branches: [main]".
+  # (Si no, falla en cada cambio y llega un mail de GitHub.)
   workflow_dispatch:
 jobs:
   publicar:
