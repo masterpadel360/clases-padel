@@ -1227,6 +1227,7 @@ function blockForm(id, hour) {
         <div class="field"><label for="bEnd">Hasta</label><input class="input" id="bEnd" type="time" value="${b.end}" required></div></div>
       <div class="field"><span class="lb">Color</span>${swHTML(b.color)}</div>
       <label class="set-row" style="padding:0 2px;border:0"><span class="lbl"><b>Repetir todos los ${dn}</b></span><span class="switch"><input type="checkbox" id="bWeekly" ${b.weekly ? 'checked' : ''}><i></i></span></label>
+      <div class="field"><label for="bAviso">Aviso al celu</label><select class="input" id="bAviso">${AVISOS_BLOQUE.map(([v, n]) => `<option value="${v}" ${Number(v) === (typeof b.aviso === 'number' ? b.aviso : 30) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
       <div class="actions"><button class="btn primary block" type="submit">Guardar</button>
         ${id && b.weekly ? `<button class="btn block" type="button" data-act="delBlock" data-id="${id}" data-only="1">Borrar solo este día</button>` : ''}
         ${id ? `<button class="btn danger block" type="button" data-act="delBlock" data-id="${id}">${b.weekly ? 'Borrar todas las semanas' : 'Borrar'}</button>` : ''}</div>
@@ -1234,6 +1235,8 @@ function blockForm(id, hour) {
   if (!id) setTimeout(() => sheet.querySelector('#bTitle')?.focus(), 300);
 }
 
+// Cuánto antes avisa cada bloque (minutos; -1 = sin aviso). Los avisos los manda el servidor (scripts/agenda.mjs).
+const AVISOS_BLOQUE = [['-1', 'Sin aviso'], ['0', 'A la hora'], ['15', '15 minutos antes'], ['30', '30 minutos antes'], ['60', '1 hora antes'], ['1440', '1 día antes']];
 function saveBlock(form) {
   const id = form.dataset.id;
   const title = form.querySelector('#bTitle').value.trim();
@@ -1242,7 +1245,7 @@ function saveBlock(form) {
   let end = form.querySelector('#bEnd').value;
   if (!end || toMin(end) <= toMin(start)) end = fromMin(Math.min(23 * 60 + 59, toMin(start) + 30));
   const weekly = form.querySelector('#bWeekly').checked;
-  const data = { title, start, end, color: pressed('color')[0] || COLORES[1], weekly };
+  const data = { title, start, end, color: pressed('color')[0] || COLORES[1], weekly, aviso: Number(form.querySelector('#bAviso').value) };
   if (weekly) { data.wd = id ? (S.blocks.find((x) => x.id === id).wd ?? weekday(ui.day)) : weekday(ui.day); data.since = (id && S.blocks.find((x) => x.id === id).since) || ui.day; data.date = null; }
   else data.date = ui.day;
   if (id) Object.assign(S.blocks.find((x) => x.id === id), data);

@@ -79,6 +79,7 @@
     const b = { id, title: x.texto || "", start, end: x.hasta_h && x.hasta_h > start ? x.hasta_h : masMin(start, x.hora ? 60 : 30), color: x.color || COLOR_EV,
       weekly: d.length > 0, date: d.length ? null : (x.fecha || hoy()), except: Array.isArray(x.saltear) ? x.saltear : [] };
     if (d.length) { b.wd = d[0]; b.days = d; b.since = x.fecha || hoy(); if (x.hasta) b.until = x.hasta; }
+    if (typeof x.avisoMin === "number") b.aviso = x.avisoMin; // cuánto antes avisa (-1 = sin aviso)
     return b;
   }
   function isoDia(ms) { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
@@ -126,7 +127,8 @@
     const dias = b.weekly ? (Array.isArray(b.days) && b.days.length ? b.days : [b.wd]) : [];
     Object.assign(x, { tipo: "evento", texto: b.title || "", fecha: b.weekly ? (b.since || hoy()) : (b.date || hoy()), hora: b.start || "", hasta_h: b.end || "", dias, saltear: b.except || [], color: b.color || COLOR_EV });
     if (b.weekly && b.until) x.hasta = b.until; else if (!b.weekly) delete x.hasta;
-    if (x.avisoMin == null) x.avisoMin = 30;
+    // Aviso elegido en el bloque (minutos antes; -1 = sin aviso). Si nunca se eligió: 30 minutos antes.
+    if (typeof b.aviso === "number" && !isNaN(b.aviso)) x.avisoMin = b.aviso; else if (x.avisoMin == null) x.avisoMin = 30;
     if (!x.creado) x.creado = Date.now();
     return x;
   }
