@@ -784,8 +784,10 @@ document.addEventListener("click", async e => {
   if (pa === "calOk") { descargarCalendario(); closeSheet(); return; }
   if (pa === "vuelvo") {
     const { f, h, c } = b.dataset; const cuando = `${fechaRel(f).toLowerCase() === "hoy" ? "hoy" : "el " + fechaLarga(f).toLowerCase()} a las ${h}`;
-    confirmar(`¿Al final venís ${cuando}?`, '<b style="color:var(--warn)">Ojo: esto se puede hacer una sola vez.</b> Volvés a tu lugar, se te descuenta la clase para recuperar que te había quedado, y <b>ya no vas a poder avisar que no venís a esta clase</b>: si después faltás, la perdés.', "Sí, voy", async () => {
-      try { await reservarRec(f, h, c); } catch (x) { if (x && x.code === "lleno") throw { code: "ocupado" }; throw x; }
+    const v = P.avisos.find(x => x.tipo === "ausencia" && x.fecha === f && x.hora === h) || {};
+    const desc = v.conRecupero && !esPaquete(P.a);
+    confirmar(`¿Al final venís ${cuando}?`, `<b style="color:var(--warn)">Ojo: esto se puede hacer una sola vez.</b> Volvés a tu lugar${desc ? ", se te descuenta la clase para recuperar que te había quedado," : ""} y <b>ya no vas a poder avisar que no venís a esta clase</b>: si después faltás, la perdés.`, "Sí, voy", async () => {
+      try { if (desc) await reservarRec(f, h, c); else await volverSinCredito(f, h, c); } catch (x) { if (x && x.code === "lleno") throw { code: "ocupado" }; throw x; }
       return { titulo: "¡Listo, te esperamos!", texto: `Volviste a tu clase ${cuando}.`, msg: `Hola Gabi, ¿cómo estás? Soy ${P.a.nombre}. Al final sí voy ${cuando}. Lo cambié en la app.` };
     });
     return;
@@ -811,6 +813,34 @@ new MutationObserver(() => { if (!window.MODO_STAFF && P.perfil && $("#overlay")
 /* ---- Clases avisadas y ausencias programadas ---- */
 // Una ausencia sobre una clase de recuperación = el alumno canceló esa recuperación.
 const recCancelada = v => P.avisos.some(x => x.tipo === "recupera" && x.fecha === v.fecha && x.hora === v.hora) && !esVuelta(v.fecha, v.hora);
+// "Al final voy": se puede arrepentir de un "No voy" de su clase fija hasta 10 min antes, si su lugar sigue libre.
+// Si el aviso le dejó una clase para recuperar, se la descuenta (y si ya la usó en otro lado, no puede volver solo).
+// Si avisó con menos de 24 h o tiene paquete, vuelve sin descontar nada.
+function volverInfo(v) {
+  const a = P.a; if (!a || !v || v.tipo !== "ausencia" || recCancelada(v)) return { ok: false, nota: "" };
+  if (inicioDe(v.fecha, v.hora).getTime() - Date.now() < anticipacionMs(false)) return { ok: false, nota: "Ya empieza la clase: escribile a Gabriel" };
+  if (libresDe(v.club, v.fecha, v.hora) <= 0) return { ok: false, nota: "Tu lugar ya lo tomó otra persona" };
+  if (v.conRecupero && !esPaquete(a) && (a.recuperar || 0) < 1) return { ok: false, nota: "Ya usaste esa clase para recuperar" };
+  return { ok: true, nota: "" };
+}
+// Vuelta a su clase sin descontar nada (avisó con menos de 24 h, o tiene paquete).
+async function volverSinCredito(fecha, hora, club) {
+  const a = P.a; const d = isoDate(fecha); const t = P.turnos[`${club}|${d.getDay()}|${hora}`] || {};
+  const avId = `${a.id}_${fecha}_${hhmmDe(hora)}_recupera`; const cid = cupoId(club, fecha, hora); const cupo = P.info.cupo || CUPO;
+  if (esSusp(club, fecha, hora)) throw { code: "susp" };
+  if (P.avisos.some(v => v.id === avId)) throw { code: "ya" };
+  const vRef = fdb.doc("avisos/" + avId);
+  await guardarSeguro(vRef, "recupera", () => fdb.runTransaction(async tx => {
+    const aRef = fdb.doc("alumnos/" + a.id), cRef = fdb.doc("cupos/" + cid), tRef = fdb.doc("publico/turnos");
+    const [, cS, tS] = [await tx.get(aRef), await tx.get(cRef), await tx.get(tRef)];
+    const base = ((tS.data() || {}).t || {})[`${club}|${d.getDay()}|${hora}`]; const c = cS.exists ? cS.data() : {};
+    if (!base || cupo - base.n + (c.aus || 0) - (c.rec || 0) < 1) throw { code: "lleno" };
+    if (inicioDe(fecha, hora).getTime() - Date.now() < anticipacionMs(false)) throw { code: "tarde" };
+    tx.set(vRef, { alumnoId: a.id, uid: P.uid, nombre: a.nombre, club, fecha, hora, hhmm: hhmmDe(hora), dia: d.getDay(), nivel: t.nivel || "", tipo: "recupera", conRecupero: false, vuelta: true, inicio: firebase.firestore.Timestamp.fromDate(inicioDe(fecha, hora)), creado: firebase.firestore.FieldValue.serverTimestamp(), visto: false, contado: false });
+    tx.set(cRef, { club, fecha, hora, dia: d.getDay(), aus: c.aus || 0, rec: (c.rec || 0) + 1, ultimo: avId, ...(c.nivel ? { nivel: c.nivel } : {}) });
+    tx.update(aRef, { ultimoAviso: avId });
+  }));
+}
 function avisadasHTML(wa) {
   const av = P.avisos.filter(v => v.tipo === "ausencia" && v.fecha >= hoyISO && !esVuelta(v.fecha, v.hora) && inicioDe(v.fecha, v.hora).getTime() > Date.now()).sort((x, y) => (x.fecha + x.hora).localeCompare(y.fecha + y.hora));
   if (!av.length) return "";

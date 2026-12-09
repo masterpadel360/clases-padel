@@ -100,7 +100,7 @@
     if (rp) tx += ` Va <b>${esc(rp.quien)}</b> en tu lugar.`;
     if (c.vuelve) tx += " Confirmaste que venís.";
     const futura = inicioDe(c.fecha, c.hora).getTime() > Date.now();
-    const acc = !futura || c.aus || c.vuelve || c.susp ? "" : rp ? `<button class="v2-mini" data-pa="reempNo" data-f="${c.fecha}" data-h="${c.hora}">Cancelar reemplazo</button>`
+    const acc = !futura || c.vuelve || c.susp ? "" : c.aus ? (volverInfo(c.aus).ok ? `<button class="v2-mini" data-pa="vuelvo" data-f="${c.fecha}" data-h="${c.hora}" data-c="${c.aus.club}">Al final voy</button>` : "") : rp ? `<button class="v2-mini" data-pa="reempNo" data-f="${c.fecha}" data-h="${c.hora}">Cancelar reemplazo</button>`
       : `<button class="v2-mini rojo" data-pa="novoy" data-f="${c.fecha}" data-h="${c.hora}" data-t="${c.tipo}">No voy</button>`;
     return `<span class="dl">${tit}</span><span>${tx}</span>${acc ? `<span class="v2-acc">${acc}</span>` : ""}`;
   }
@@ -357,7 +357,7 @@
     const d = isoDate(c.fecha); const rp = P.reemp[`${c.fecha}|${c.hora}`];
     const PQ = esPaquete(P.a); const estado = c.aus ? (PQ ? '<span class="st aviso">No venís · no se descuenta del paquete</span>' : c.aus.conRecupero ? '<span class="st aviso">No venís · te quedó para recuperar</span>' : '<span class="st falta">No venís</span>')
       : c.susp ? (PQ ? '<span class="st aviso">Suspendida · no se descuenta del paquete</span>' : '<span class="st aviso">Suspendida · te queda para recuperar</span>') : c.vuelve ? '<span class="st fui">Confirmaste que venís</span>' : rp ? `<span class="st aviso">Va ${esc(rp.quien)} en tu lugar</span>` : "";
-    const acc = c.aus || c.vuelve || c.susp ? "" : rp ? `<button class="v2-mini" data-pa="reempNo" data-f="${c.fecha}" data-h="${c.hora}">Cancelar</button>`
+    const acc = c.vuelve || c.susp ? "" : c.aus ? (volverInfo(c.aus).ok ? `<button class="v2-mini" data-pa="vuelvo" data-f="${c.fecha}" data-h="${c.hora}" data-c="${c.aus.club}">Al final voy</button>` : "") : rp ? `<button class="v2-mini" data-pa="reempNo" data-f="${c.fecha}" data-h="${c.hora}">Cancelar</button>`
       : `<button class="v2-mini rojo" data-pa="novoy" data-f="${c.fecha}" data-h="${c.hora}" data-t="${c.tipo}">No voy</button>`;
     return `<div class="v2-ficha${c.aus ? " off" : ""}"><div class="v2-fecha"><span>${DC[d.getDay()]}</span><b>${d.getDate()}</b></div>
       <div class="v2-ficha-tx"><b>${c.hora}${c.extra ? ' <i class="v2-tag">Clase extra</i>' : c.tipo === "recupera" ? ' <i class="v2-tag">Recuperación</i>' : ""}</b><span>${lugarTxt(c.club)} · ${fechaRel(c.fecha)}</span>${estado}</div>
@@ -387,13 +387,12 @@
       </section>
       ${av.length ? `<section class="v2-sec"><div class="v2-head"><h2>Avisaste</h2><span class="k">${av.length} ${av.length === 1 ? "clase" : "clases"}</span></div>
         <div class="v2-fichas">${av.map(v => { const d = isoDate(v.fecha);
-          const a24 = inicioDe(v.fecha, v.hora).getTime() - Date.now() >= DIA_MS; const lugar = libresDe(v.club, v.fecha, v.hora) > 0; const tiene = (a.recuperar || 0) >= 1;
-          const puede = v.conRecupero && a24 && lugar && tiene && !recCancelada(v);
-          const nota = !v.conRecupero || recCancelada(v) ? "" : !a24 ? "Faltan menos de 24 h: ya no se puede cambiar" : !lugar ? "Tu lugar ya lo tomó otra persona" : !tiene ? "Ya usaste esa clase para recuperar" : "";
+          const vi = volverInfo(v);
+          const puede = vi.ok; const nota = vi.nota;
           return `<div class="v2-ficha off"><div class="v2-fecha"><span>${DC[d.getDay()]}</span><b>${d.getDate()}</b></div>
             <div class="v2-ficha-tx"><b>${v.hora}</b>${esPaquete(P.a) ? '<span class="st aviso">No se descuenta de tu paquete</span>' : v.conRecupero ? (recCancelada(v) ? '<span class="st aviso">Cancelaste la recuperación · te queda para otro horario</span>' : '<span class="st aviso">Te queda para recuperar</span>') : (recCancelada(v) ? '<span class="st falta">Cancelaste la recuperación</span>' : '<span class="st falta">Avisaste tarde: no se recupera</span>')}${nota ? `<span>${nota}</span>` : ""}</div>
             <div class="v2-ficha-acc">${puede ? `<button class="v2-mini" data-pa="vuelvo" data-f="${v.fecha}" data-h="${v.hora}" data-c="${v.club}">Al final voy</button>` : ""}</div></div>`; }).join("")}</div>
-        <p class="v2-sub">Podés volver atrás <b>una sola vez</b>, hasta 24 h antes y si tu lugar sigue libre.${wa ? ` ¿Otro caso? <a href="${waURL(P.info.telGabriel, `Hola Gabi! Soy ${a.nombre}. Avisé que no iba pero al final sí puedo ir. ¿Me lo corregís en la app?`)}" target="_blank" rel="noopener">Escribile a Gabriel</a>.` : ""}</p>
+        <p class="v2-sub">¿Avisaste sin querer? Tocá <b>Al final voy</b>: se puede <b>una sola vez</b>, hasta 10 minutos antes y si tu lugar sigue libre.${wa ? ` ¿Otro caso? <a href="${waURL(P.info.telGabriel, `Hola Gabi! Soy ${a.nombre}. Avisé que no iba pero al final sí puedo ir. ¿Me lo corregís en la app?`)}" target="_blank" rel="noopener">Escribile a Gabriel</a>.` : ""}</p>
       </section>` : ""}
       <section class="v2-sec"><div class="v2-head"><h2>Tu asistencia</h2><span class="k">${pqA ? `Paquete desde el ${fechaDM(desdeA)}` : MESN[now.getMonth()]}</span></div>
         <div class="v2-caja">
