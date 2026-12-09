@@ -55,8 +55,12 @@ function planPrimerMes(a,ini,promo,modo,dur=1){ const m=ini.slice(0,7), sig=mesS
   if(a.precioClase) lin.push(`Desde ${mesSolo(k)}: ${money(a.precioClase)} por clase${promo?" (precio normal)":""}`);
   return {m,sig,quedan,p,pagos,txt:lin.join(" · ")}; }
 // Cada horario puede tener "desde" (un día que se sumó después): ese día cuenta solo desde esa fecha.
+// Horarios que el alumno ya no tiene (se los cambiaron): quedan en "horariosAnt" con "hasta", para que el pasado no cambie.
+const horariosAnt=a=>(a.horariosAnt||[]).filter(h=>h&&h.hasta);
+function horariosEn(a,f){ return [...(a.horarios||[]).filter(h=>!(h.desde&&h.desde>f)),...horariosAnt(a).filter(h=>h.hasta>=f&&!(h.desde&&h.desde>f))]; }
 function clasesMes(a,m=S.mes){ /* cada horario cuenta como una clase aparte, aunque sean dos horas el mismo día */
-  return (a.horarios||[]).reduce((s,h)=>{ const dia=Number(h.dia), ds=h.desde||""; if(!ds||ds.slice(0,7)<m) return s+ocurrencias(dia,m); if(ds.slice(0,7)>m) return s; const d0=isoDate(ds); const last=new Date(d0.getFullYear(),d0.getMonth()+1,0).getDate(); let n=0; for(let d=d0.getDate();d<=last;d++) if(new Date(d0.getFullYear(),d0.getMonth(),d).getDay()===dia) n++; return s+n; },0); }
+  const ant=horariosAnt(a).reduce((s,h)=>{ if(h.hasta.slice(0,7)<m) return s; const y=Number(m.slice(0,4)),mm=Number(m.slice(5,7)),nd=new Date(y,mm,0).getDate(); let n=0; for(let d=1;d<=nd;d++){ const f=`${m}-${pad(d)}`; if(f>h.hasta||(h.desde&&h.desde>f)) continue; if(new Date(y,mm-1,d).getDay()===Number(h.dia)) n++; } return s+n; },0);
+  return ant+(a.horarios||[]).reduce((s,h)=>{ const dia=Number(h.dia), ds=h.desde||""; if(!ds||ds.slice(0,7)<m) return s+ocurrencias(dia,m); if(ds.slice(0,7)>m) return s; const d0=isoDate(ds); const last=new Date(d0.getFullYear(),d0.getMonth()+1,0).getDate(); let n=0; for(let d=d0.getDate();d<=last;d++) if(new Date(d0.getFullYear(),d0.getMonth(),d).getDay()===dia) n++; return s+n; },0); }
 // ¿Este alumno va a este turno en esta fecha? (ya arrancó y, si el día lo sumó después, ya empezó ese día)
 function vaEn(a,t,f){ if(a.inicio&&a.inicio>f) return false; const h=(a.horarios||[]).find(x=>x.dia===t.dia&&x.hora===t.hora&&clubH(a,x)===t.club); return !(h&&h.desde&&h.desde>f); }
 // Aumentos: cada alumno guarda [{desde:"YYYY-MM", precio, antes, monto, aplicado}]. Los futuros quedan programados y se aplican solos al llegar el mes.
@@ -277,7 +281,11 @@ async function guardarCatAlumno(a){
     const destino=turnos("JUMP").find(t=>t.dia===dia&&t.hora===hora);
     cambios.push(`${DIAS_LARGO[h.dia].toLowerCase()} ${h.hora} → ${DIAS_LARGO[dia].toLowerCase()} ${hora}`);
     const n={...h,dia,hora,club:"JUMP",desde:hoyISO}; if(destino&&destino.nivel) n.nivel=destino.nivel; else delete n.nivel; hs[i]=n; }
-  if(cambios.some(c=>c.includes("→ ")&&!c.startsWith("categoría"))) data.horarios=hs;
+  if(cambios.some(c=>c.includes("→ ")&&!c.startsWith("categoría"))){ data.horarios=hs;
+    // El horario viejo queda guardado hasta ayer, para que las clases que ya pasaron no cambien.
+    const ayer=toISO(new Date(now.getFullYear(),now.getMonth(),now.getDate()-1));
+    const sac=(a.horarios||[]).filter((h,i)=>hs[i]&&(hs[i].dia!==h.dia||hs[i].hora!==h.hora||clubH(a,hs[i])!==clubH(a,h))).map(h=>({dia:Number(h.dia),hora:h.hora,club:clubH(a,h),...(h.nivel?{nivel:h.nivel}:{}),...(h.desde?{desde:h.desde}:{}),hasta:ayer})).filter(h=>!h.desde||h.desde<=h.hasta);
+    if(sac.length){ const lim=toISO(new Date(now.getFullYear(),now.getMonth()-3,1)); data.horariosAnt=[...horariosAnt(a).filter(h=>h.hasta>=lim),...sac]; } }
   if(!cambios.length){ closeSheet(); return; }
   if(!S.esOwner) data.ultCambioProfe={fecha:hoyISO,cambios};
   const ok=await safe(()=>colA().doc(a.id).update(data));
@@ -1495,7 +1503,7 @@ const RIESGO_DESDE="2026-11-01";
 function asisLinea(a){ const out=[], ahora=Date.now(), st=S.suspT||{}, A=S.as62||{};
   const d=new Date(now); d.setHours(12,0,0,0); d.setDate(d.getDate()-56);
   for(;toISO(d)<=hoyISO;d.setDate(d.getDate()+1)){ const f=toISO(d); if(f<RIESGO_DESDE||(a.inicio&&a.inicio>f)) continue;
-    (a.horarios||[]).filter(h=>Number(h.dia)===d.getDay()&&!(h.desde&&h.desde>f)).forEach(h=>{ const club=clubH(a,h);
+    horariosEn(a,f).filter(h=>Number(h.dia)===d.getDay()).forEach(h=>{ const club=clubH(a,h);
       if(new Date(`${f}T${h.hora}:00`).getTime()+60*60e3>ahora) return; // todavía no terminó
       const mk=(A[`${f}_${club}`]||{})[`${a.id}|${h.hora}`];
       let e=mk==="vino"||mk==="recuperando"?"vino":mk==="falto"?"falto":mk==="recupera"?"aviso":mk==="lluvia"?"susp":null;
@@ -1528,7 +1536,7 @@ function pintarCal(a,h){ const el=document.getElementById("faCal"); if(!el) retu
   const st=S.suspT||{}; const cells=[];
   for(let i=0;i<off;i++) cells.push('<span class="cd vac"></span>');
   for(let d=1;d<=nd;d++){ const f=`${m}-${pad(d)}`, dow=new Date(y,mm-1,d).getDay(); const es=byF[f]||[];
-    const hs=(a.horarios||[]).filter(x=>Number(x.dia)===dow&&!(x.desde&&x.desde>f)&&!(a.inicio&&a.inicio>f)&&f>=RIESGO_DESDE);
+    const hs=horariosEn(a,f).filter(x=>Number(x.dia)===dow&&!(a.inicio&&a.inicio>f)&&f>=RIESGO_DESDE);
     const avisó=(S.avisos||[]).some(v=>v.alumnoId===a.id&&v.fecha===f&&v.tipo==="ausencia"&&!vuelveApp(a.id,f,v.hora));
     const susp=hs.some(x=>st[suspKey(clubH(a,x),f,x.hora)]||st[suspKey(clubH(a,x),f,"*")]);
     let c=""; let t="";
@@ -2299,8 +2307,15 @@ document.addEventListener("submit",async e=>{
   if(!window.MODO_STAFF) return;
   e.preventDefault(); const f=e.target;
   if(f.id==="fA"){
-    const horarios=[...f.querySelectorAll(".hrow")].map(r=>{const h={dia:Number(r.querySelector(".hd").value),hora:r.querySelector("input").value,club:r.querySelector(".hc").value}; if(r.dataset.nivel) h.nivel=r.dataset.nivel; { const pa=S.alumnos.find(x=>x.id===f.dataset.id); const ph=pa&&(pa.horarios||[]).find(x=>x.dia===h.dia&&x.hora===h.hora&&clubH(pa,x)===h.club); if(ph&&ph.desde&&ph.desde>hoyISO.slice(0,8)+"01") h.desde=ph.desde; } return h;}).filter(h=>h.hora);
-    const data={nombre:$("#aNom").value.trim(),club:$("#aClub").value,tel:$("#aTel").value.trim(),categoria:$("#aCat").value.trim(),precioClase:Number($("#aPrecio").value)||0,horarios,notas:$("#aNota").value.trim(),clasesFijas:$("#aFijoOn")&&$("#aFijoOn").checked?Math.max(1,Math.min(31,Number($("#aFijo").value)||8)):0};
+    const horarios=[...f.querySelectorAll(".hrow")].map(r=>{const h={dia:Number(r.querySelector(".hd").value),hora:r.querySelector("input").value,club:r.querySelector(".hc").value}; if(r.dataset.nivel) h.nivel=r.dataset.nivel; { const pa=S.alumnos.find(x=>x.id===f.dataset.id); const ph=pa&&(pa.horarios||[]).find(x=>x.dia===h.dia&&x.hora===h.hora&&clubH(pa,x)===h.club); if(ph&&ph.desde&&ph.desde>hoyISO.slice(0,8)+"01") h.desde=ph.desde; else if(!ph&&pa&&(pa.horarios||[]).length) h.desde=hoyISO; } return h;}).filter(h=>h.hora);
+    // Horarios que se sacaron: quedan guardados con "hasta" para que las clases que ya pasaron no cambien.
+    const horariosAntNuevo=(()=>{ const pa=S.alumnos.find(x=>x.id===f.dataset.id); if(!pa) return null;
+      const key=(al,h)=>`${h.dia}|${h.hora}|${clubH(al,h)}`; const nuevos=new Set(horarios.map(h=>key(pa,h)));
+      const ayer=toISO(new Date(now.getFullYear(),now.getMonth(),now.getDate()-1)); const hhmm=`${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
+      const sac=(pa.horarios||[]).filter(h=>!nuevos.has(key(pa,h))).map(h=>({dia:Number(h.dia),hora:h.hora,club:clubH(pa,h),...(h.nivel?{nivel:h.nivel}:{}),...(h.desde?{desde:h.desde}:{}),hasta:(Number(h.dia)===now.getDay()&&h.hora<=hhmm)?hoyISO:ayer})).filter(h=>!h.desde||h.desde<=h.hasta);
+      if(!sac.length) return null; const lim=toISO(new Date(now.getFullYear(),now.getMonth()-3,1));
+      return [...horariosAnt(pa).filter(h=>h.hasta>=lim),...sac]; })();
+    const data={nombre:$("#aNom").value.trim(),club:$("#aClub").value,tel:$("#aTel").value.trim(),categoria:$("#aCat").value.trim(),precioClase:Number($("#aPrecio").value)||0,horarios,...(horariosAntNuevo?{horariosAnt:horariosAntNuevo}:{}),notas:$("#aNota").value.trim(),clasesFijas:$("#aFijoOn")&&$("#aFijoOn").checked?Math.max(1,Math.min(31,Number($("#aFijo").value)||8)):0};
     const prevA=S.alumnos.find(x=>x.id===f.dataset.id)||{}; const pendA=prevA.id?recPendAvisos(prevA):[];
     // Paquete: se guarda campo por campo (con "paquete.x") para no pisar las compras ni lo usado.
     { const po=$("#aPaqOn"); if(po&&prevA.id){ const era=esPaquete(prevA);

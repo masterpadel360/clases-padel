@@ -133,7 +133,7 @@ function misClases(dias = 14, rango = null) {
   const n = rango ? Math.round((rango.hasta - rango.desde) / DIA_MS) + 1 : dias;
   for (let i = 0; i < n; i++) {
     const d = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate() + i); const f = toISO(d);
-    (a.horarios || []).filter(h => h.dia === d.getDay() && !(h.desde && h.desde > f)).forEach(h => out.push({ fecha: f, hora: h.hora, club: clubH(a, h), nivel: h.nivel || a.categoria || "", tipo: "fija" }));
+    horariosEn(a, f).filter(h => Number(h.dia) === d.getDay()).forEach(h => out.push({ fecha: f, hora: h.hora, club: clubH(a, h), nivel: h.nivel || a.categoria || "", tipo: "fija" }));
   }
   P.avisos.filter(v => v.tipo === "recupera" && v.fecha >= toISO(ini) && !esVuelta(v.fecha, v.hora)).forEach(v => out.push({ fecha: v.fecha, hora: v.hora, club: v.club, nivel: v.nivel || "", tipo: "recupera", extra: v.extra === true }));
   return out.filter(c => inicioDe(c.fecha, c.hora).getTime() > corte && (!a.inicio || c.fecha >= a.inicio))
