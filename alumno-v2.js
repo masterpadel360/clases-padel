@@ -71,7 +71,7 @@
     const mk = cl[0].fecha.slice(0, 7);
     const est = cl.map(c => estadoClase(c, marcas, proxKey));
     // Se cuentan solo sus clases fijas del mes. Las recuperaciones (clases que debía de antes) y las extra se ven en la grilla, aparte.
-    const fija = cl.map(c => c.tipo === "fija"); const estF = est.filter((e, i) => fija[i]);
+    const fija = cl.map(c => c.tipo === "fija" || !!c.movida); const estF = est.filter((e, i) => fija[i]);
     const fui = estF.filter(e => e === "fui").length, fal = estF.filter(e => e === "falta").length, q = estF.filter(e => e === "prox" || e === "luego").length;
     const nRec = cl.filter((c, i) => !fija[i] && !c.extra && est[i] === "fui").length, nExtra = cl.filter((c, i) => !fija[i] && c.extra && est[i] === "fui").length;
     if (selClase === null || selClase >= cl.length) { const i = est.indexOf("prox"); selClase = i >= 0 ? i : 0; }
@@ -94,7 +94,7 @@
   function detalleClase(c, e) {
     if (!c) return "";
     const d = isoDate(c.fecha); const rp = P.reemp[`${c.fecha}|${c.hora}`];
-    const tit = `${DC[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} · ${c.hora}${c.extra ? " · clase extra" : c.tipo === "recupera" ? " · recuperación" : ""}`;
+    const tit = `${DC[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} · ${c.hora}${c.extra ? " · clase extra" : c.movida ? ` · cambio de horario (era ${c.movida})` : c.tipo === "recupera" ? " · recuperación" : ""}`;
     const pq = esPaquete(P.a);
     let tx = e === "fui" ? `<b class="fui">Fuiste</b> a esta clase.${pq ? " Se descontó de tu paquete." : ""}` : e === "falta" ? (pq ? '<b class="falta">Faltaste.</b> No se descuenta de tu paquete.' : c.aus && c.aus.conRecupero ? '<b class="falta">Faltaste.</b> Te quedó para recuperar.' : '<b class="falta">Faltaste.</b>') : e === "prox" ? "<b>Tu próxima clase.</b> Te esperamos." : e === "susp" ? (pq ? "<b>Clase suspendida.</b> No se descuenta de tu paquete." : "<b>Clase suspendida.</b> Te queda para recuperar en otro horario.") : e === "pasada" ? "Todavía no se cargó la asistencia." : `Clase en ${lugarTxt(c.club)}.`;
     if (rp) tx += ` Va <b>${esc(rp.quien)}</b> en tu lugar.`;
@@ -360,12 +360,12 @@
     const acc = c.vuelve || c.susp ? "" : c.aus ? (volverInfo(c.aus).ok ? `<button class="v2-mini" data-pa="vuelvo" data-f="${c.fecha}" data-h="${c.hora}" data-c="${c.aus.club}">Al final voy</button>` : "") : rp ? `<button class="v2-mini" data-pa="reempNo" data-f="${c.fecha}" data-h="${c.hora}">Cancelar</button>`
       : `<button class="v2-mini rojo" data-pa="novoy" data-f="${c.fecha}" data-h="${c.hora}" data-t="${c.tipo}">No voy</button>`;
     return `<div class="v2-ficha${c.aus ? " off" : ""}"><div class="v2-fecha"><span>${DC[d.getDay()]}</span><b>${d.getDate()}</b></div>
-      <div class="v2-ficha-tx"><b>${c.hora}${c.extra ? ' <i class="v2-tag">Clase extra</i>' : c.tipo === "recupera" ? ' <i class="v2-tag">Recuperación</i>' : ""}</b><span>${lugarTxt(c.club)} · ${fechaRel(c.fecha)}</span>${estado}</div>
+      <div class="v2-ficha-tx"><b>${c.hora}${c.extra ? ' <i class="v2-tag">Clase extra</i>' : c.movida ? ' <i class="v2-tag">Cambio por hoy</i>' : c.tipo === "recupera" ? ' <i class="v2-tag">Recuperación</i>' : ""}</b><span>${lugarTxt(c.club)} · ${fechaRel(c.fecha)}</span>${estado}</div>
       <div class="v2-ficha-acc">${acc}</div></div>`;
   }
   window.vAusencias = function (a, wa) {
     const prox = misClases(21).filter(c => inicioDe(c.fecha, c.hora).getTime() > Date.now());
-    const av = P.avisos.filter(v => v.tipo === "ausencia" && v.fecha >= hoyISO && !esVuelta(v.fecha, v.hora) && inicioDe(v.fecha, v.hora).getTime() > Date.now()).sort((x, y) => (x.fecha + x.hora).localeCompare(y.fecha + y.hora));
+    const av = P.avisos.filter(v => v.tipo === "ausencia" && !v.movida && v.fecha >= hoyISO && !esVuelta(v.fecha, v.hora) && inicioDe(v.fecha, v.hora).getTime() > Date.now()).sort((x, y) => (x.fecha + x.hora).localeCompare(y.fecha + y.hora));
     // Paquete: "Tu asistencia" cuenta desde que arrancó el paquete, no por mes.
     const pqA = esPaquete(a), desdeA = pqA ? (a.paquete.desde || "") : "";
     const asis = misAsistencias(); const mes = mesKey(now); const asMes = pqA ? asis.filter(x => x.fecha >= desdeA) : asis.filter(x => x.fecha.startsWith(mes));

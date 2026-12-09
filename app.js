@@ -1184,7 +1184,7 @@ async function marcar(a,hora,estado){
 // Gabriel trabaja en Espacio: ahí toma asistencia. La de Jump la toma Esteban: Gabriel solo la ve.
 const CLUB_GABRIEL="ESPACIO";
 const soloVerAsist=()=>S.esOwner&&S.modo!=="profe"&&S.tab==="asist"&&(S.asVista||"dia")==="dia"&&S.asClub!==CLUB_GABRIEL;
-const AS_MARCAR=new Set(["marca","asRecApp","asRecNo","asRecQuitar","asRecAdd","asRecSel","asExtraSel","asExtraQuitar","asAExtra","asTodos","asLluvia"]);
+const AS_MARCAR=new Set(["marca","asRecApp","asRecNo","asRecQuitar","asRecAdd","asRecSel","asExtraSel","asExtraQuitar","asAExtra","asTodos","asLluvia","asMover","asMoverAl","asMoverOk","asMoverNo"]);
 document.addEventListener("click",e=>{ if(!window.MODO_STAFF||!soloVerAsist()) return; const b=e.target.closest&&e.target.closest("[data-act]"); if(!b||!AS_MARCAR.has(b.dataset.act)) return;
   e.preventDefault(); e.stopImmediatePropagation(); toast("La asistencia de Jump la carga Esteban: acá solo la ves"); },true);
 const RG={mes:null,club:"",q:"",key:"",cargando:false,as:[],av:[],err:false};
@@ -1319,6 +1319,8 @@ function asistTurnoHTML(t){ const f=S.asFecha, h=t.hora; const E=asistEstado(t);
   const filaFija=a=>{ const e=mk(a); const av=tagAviso(a.id,f,h).replace(/<[^>]+>/g,"").trim(); return fila(a,esc(a.nombre)+nv(a),e,"vino","falto","marca","marca",e==="recupera"?" · recupera":av?` · ${esc(av)}`:""); };
   const filaRec=(a,app)=>{ const e=mk(a); const rp=(S.reemp||{})[`${a.id}|${f}|${h}`]; const nom=rp?`${esc(rp.quien)} <span style="font-weight:500">(por ${esc(a.nombre)})</span>`:esc(a.nombre);
     if(!app) return `<div class="as2-row st-ok as2-r"><button type="button" class="as2-main" data-act="asRecQuitar" data-id="${a.id}" data-hora="${h}"><span class="as2-dot">✓</span><span class="as2-txt"><b>${nom}</b><small>↺ Vino a recuperar · lo sumaste vos (tocá para sacarlo)</small></span></button></div>`+extraBtn(a);
+    const mv=S.avisos.find(v=>v.tipo==="recupera"&&v.movida&&v.alumnoId===a.id&&v.fecha===f&&v.hora===h);
+    if(mv) return fila(a,nom,e,"vino","falto","marca","marca",` · ⇄ cambió de las ${mv.movida}, solo hoy`)+(e||soloVerAsist()?"":`<div class="as2-sub"><button type="button" class="as2-link" data-act="asMoverNo" data-id="${a.id}" data-desde="${mv.movida}" data-hasta="${h}">Deshacer el cambio (vuelve a las ${mv.movida})</button></div>`);
     const xv=S.avisos.find(v=>v.tipo==="recupera"&&v.extra===true&&v.alumnoId===a.id&&v.fecha===f&&v.hora===h);
     if(xv) return fila(a,nom,e,"recuperando","falto",e==="recuperando"?"asRecQuitar":"asRecApp","asRecNo"," · ＋ clase extra (se cobra aparte)").replace('class="as2-row','class="as2-row as2-r').replace("✓ Vino a recuperar","✓ Vino · clase extra").replace("✗ Faltó · pierde la clase","✗ Faltó · se cobra igual")
       +(e?"":`<div class="as2-sub"><button type="button" class="as2-link" data-act="asExtraQuitar" data-id="${a.id}" data-hora="${h}">Sacar la clase extra (no se cobra)</button></div>`);
@@ -1327,6 +1329,7 @@ function asistTurnoHTML(t){ const f=S.asFecha, h=t.hora; const E=asistEstado(t);
   const extraBtn=a=>`<div class="as2-sub"><button type="button" class="as2-link" data-act="asAExtra" data-id="${a.id}" data-hora="${h}">¿No tenía para recuperar? Pasar a clase extra</button></div>`;
   const filaPrueba=x=>`<div class="as2-row st-p"><span class="as2-main"><span class="as2-dot">★</span><span class="as2-txt"><b>${esc(x.nombre||"Sin nombre")}</b><small>${x.tipo==="invitado"?"Invitado":"Clase de prueba"}</small></span></span></div>`;
   const filaAviso=a=>{ const v=avisoApp(a.id,f,h,"ausencia"); const ab=(S.asAbrir||new Set()).has(`${a.id}|${h}`);
+    if(v&&v.movida) return `<div class="as2-row st-av"><span class="as2-main"><span class="as2-dot">⇄</span><span class="as2-txt"><b>${esc(a.nombre)}</b><small>Hoy viene a las ${v.movida} (cambio por este día)</small></span></span></div>`;
     if(ab) return fila(a,esc(a.nombre),mk(a),"vino","falto","marca","marca"," · había avisado");
     return `<div class="as2-row st-av"><span class="as2-main"><span class="as2-dot">–</span><span class="as2-txt"><b>${esc(a.nombre)}</b><small>Avisó que no viene · ${v.conRecupero?"recupera":"avisó tarde, la pierde"}</small></span></span><button type="button" class="as2-mini" data-act="asAbrir" data-id="${a.id}" data-hora="${h}">Vino igual</button></div>`; };
   const todasLluvia=t.al.length&&t.al.every(a=>mk(a)==="lluvia");
@@ -1346,7 +1349,7 @@ function asistTurnoHTML(t){ const f=S.asFecha, h=t.hora; const E=asistEstado(t);
   return `<section class="as2">${head}<p class="as2-res num">${res}</p>
     ${E.pend&&!todasLluvia?`<button type="button" class="as2-todos" data-act="asTodos" data-hora="${h}" data-club="${t.club}">✓ Vinieron todos (${E.pend})</button>`:""}
     <div class="as2-list">${E.marcar.map(filaFija).join("")}${E.recs.map(a=>filaRec(a,true)).join("")}${E.manual.map(a=>filaRec(a,false)).join("")}${E.prueba.map(filaPrueba).join("")}${E.avisaron.map(filaAviso).join("")}${!t.al.length&&!nrec&&!E.prueba.length?'<div class="empty">Sin alumnos en este turno.</div>':""}</div>
-    <div class="as2-acts"><button type="button" class="as2-mini" data-act="asLluvia" data-hora="${h}">${todasLluvia?"Quitar lluvia":"🌧 Lluvia"}</button><button type="button" class="as2-mini" data-act="asRecAdd" data-hora="${h}">+ Recupera / clase extra</button>${abierto?`<button type="button" class="as2-mini" data-act="asOpen" data-k="${okKey}">Cerrar</button>`:""}</div></section>`; }
+    <div class="as2-acts"><button type="button" class="as2-mini" data-act="asLluvia" data-hora="${h}">${todasLluvia?"Quitar lluvia":"🌧 Lluvia"}</button><button type="button" class="as2-mini" data-act="asRecAdd" data-hora="${h}">+ Recupera / clase extra</button>${E.marcar.some(a=>!mk(a))?`<button type="button" class="as2-mini" data-act="asMover" data-hora="${h}">⇄ Cambiar hora</button>`:""}${abierto?`<button type="button" class="as2-mini" data-act="asOpen" data-k="${okKey}">Cerrar</button>`:""}</div></section>`; }
 
 /* ---------- Suspender clases: por lluvia, o porque ese día no hay clases (uno o varios días) ----------
    Cada alumno de los turnos elegidos suma una clase para recuperar (2 semanas desde esa clase), le llega una notificación,
@@ -1456,6 +1459,53 @@ async function quitarExtraStaff(a,club,fecha,hora){
     const vRef=S.db.doc("avisos/"+avId), cRef=S.db.doc("cupos/"+cid); const [vS,cS]=[await tx.get(vRef),await tx.get(cRef)];
     if(!vS.exists) return; tx.delete(vRef); if(cS.exists) tx.update(cRef,{rec:Math.max(0,(cS.data().rec||0)-1)});
   }));
+}
+/* ---------- Cambio de hora por un día (lo hace el profe desde Asistencia) ----------
+   El alumno no puede venir a su hora y viene a otra ese mismo día. No es falta ni recuperación:
+   en su hora queda un aviso "movida" (no le deja clase para recuperar) y en la nueva una reserva "movida" (no descuenta nada). */
+async function moverHoyStaff(a,club,fecha,desde,hasta){
+  const d=isoDate(fecha), FV=firebase.firestore.FieldValue, h1=hhmmDe(desde), h2=hhmmDe(hasta);
+  const ausId=`${a.id}_${fecha}_${h1}_ausencia`, recId=`${a.id}_${fecha}_${h2}_recupera`;
+  const t2=turnosGrilla(club,true).find(x=>x.dia===d.getDay()&&x.hora===hasta)||{}; const base=(t2.al||[]).filter(x=>vaEn(x,t2,fecha)).length;
+  const comun={alumnoId:a.id,nombre:a.nombre,club,fecha,dia:d.getDay(),conRecupero:false,creado:FV.serverTimestamp(),visto:true,contado:true,porStaff:nomProfe()};
+  return safe(()=>S.db.runTransaction(async tx=>{
+    const aR=S.db.doc("avisos/"+ausId), rR=S.db.doc("avisos/"+recId), c1R=S.db.doc(`cupos/${club}_${fecha}_${h1}`), c2R=S.db.doc(`cupos/${club}_${fecha}_${h2}`);
+    const [aS,rS,c1S,c2S]=[await tx.get(aR),await tx.get(rR),await tx.get(c1R),await tx.get(c2R)];
+    if(aS.exists) throw new Error(`${nombreCorto(a.nombre)} ya avisó que no viene a las ${desde}`);
+    if(rS.exists) throw new Error(`${nombreCorto(a.nombre)} ya está anotado a las ${hasta}`);
+    const c1=c1S.exists?c1S.data():{}, c2=c2S.exists?c2S.data():{};
+    if(CUPO-base+(c2.aus||0)-(c2.rec||0)<1) throw new Error(`A las ${hasta} no queda lugar`);
+    tx.set(aR,{...comun,hora:desde,hhmm:h1,nivel:"",tipo:"ausencia",movida:hasta,inicio:firebase.firestore.Timestamp.fromDate(new Date(`${fecha}T${desde}:00`))});
+    tx.set(rR,{...comun,hora:hasta,hhmm:h2,nivel:t2.nivel||"",tipo:"recupera",movida:desde,inicio:firebase.firestore.Timestamp.fromDate(new Date(`${fecha}T${hasta}:00`))});
+    tx.set(c1R,{club,fecha,hora:desde,dia:d.getDay(),aus:(c1.aus||0)+1,rec:c1.rec||0,ultimo:ausId,...(c1.nivel?{nivel:c1.nivel}:{})});
+    tx.set(c2R,{club,fecha,hora:hasta,dia:d.getDay(),aus:c2.aus||0,rec:(c2.rec||0)+1,ultimo:recId,...(c2.nivel?{nivel:c2.nivel}:{})});
+  }));
+}
+async function deshacerMovida(a,club,fecha,desde,hasta){
+  const h1=hhmmDe(desde), h2=hhmmDe(hasta);
+  return safe(()=>S.db.runTransaction(async tx=>{
+    const aR=S.db.doc(`avisos/${a.id}_${fecha}_${h1}_ausencia`), rR=S.db.doc(`avisos/${a.id}_${fecha}_${h2}_recupera`), c1R=S.db.doc(`cupos/${club}_${fecha}_${h1}`), c2R=S.db.doc(`cupos/${club}_${fecha}_${h2}`);
+    const [aS,rS,c1S,c2S]=[await tx.get(aR),await tx.get(rR),await tx.get(c1R),await tx.get(c2R)];
+    if(aS.exists&&aS.data().movida){ tx.delete(aR); if(c1S.exists) tx.update(c1R,{aus:Math.max(0,(c1S.data().aus||0)-1)}); }
+    if(rS.exists&&rS.data().movida){ tx.delete(rR); if(c2S.exists) tx.update(c2R,{rec:Math.max(0,(c2S.data().rec||0)-1)}); }
+  }));
+}
+function openMover(hora){
+  const dow=isoDate(S.asFecha).getDay(); const t=turnosGrilla(S.asClub,true).find(x=>x.dia===dow&&x.hora===hora); if(!t) return;
+  const al=asistEstado(t).marcar.filter(a=>!S.asMarcas[`${a.id}|${hora}`]);
+  if(!al.length){ toast("No queda nadie sin marcar en este horario."); return; }
+  if(al.length===1) return openMoverHora(al[0],hora);
+  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">⇄ Cambiar de hora</h2><span class="small muted">${DIAS_LARGO[dow]} ${hora}. ¿A quién pasás a otro horario, solo por este día?</span></div>
+    <div class="list">${al.map(a=>`<button class="row" data-act="asMoverAl" data-id="${a.id}" data-hora="${hora}"><span class="main"><span class="name">${esc(a.nombre)}</span></span><span class="small muted">Elegir ›</span></button>`).join("")}</div>
+    <div class="btns"><span></span><button class="btn sec2" data-act="close">Cancelar</button></div>`);
+}
+function openMoverHora(a,desde){
+  const dow=isoDate(S.asFecha).getDay();
+  const ops=turnosGrilla(S.asClub,true).filter(t=>t.dia===dow&&t.hora!==desde).sort((x,y)=>x.hora.localeCompare(y.hora)).map(t=>({t,lib:asistEstado(t).libres})).filter(x=>x.lib>0);
+  openSheet(`<div style="display:grid;gap:4px"><h2 class="disp">⇄ ${esc(nombreCorto(a.nombre))}: ¿a qué hora viene?</h2><span class="small muted">Solo ${S.asFecha===hoyISO?"por hoy":"el "+diaTxt(S.asFecha).toLowerCase()}. Deja las ${desde} y viene a otra hora. No es falta ni recuperación: no se le descuenta ni se le cobra nada.</span></div>
+    ${ops.length?`<div class="list">${ops.map(({t,lib})=>`<button class="row" data-act="asMoverOk" data-id="${a.id}" data-desde="${desde}" data-hasta="${t.hora}"><span class="main"><span class="name num">${t.hora}</span><span class="meta"><span class="small">${t.nivel?esc(nivelTxt(t.nivel)):"Sin categoría"} · ${lib} ${lib===1?"lugar libre":"lugares libres"}</span></span></span><span class="small muted">Pasar ›</span></button>`).join("")}</div>`
+      :`<div class="empty">Ese día no hay otro horario con lugar en ${CLUB_LBL[S.asClub]||S.asClub}.</div>`}
+    <div class="btns"><span></span><button class="btn sec2" data-act="close">Cancelar</button></div>`);
 }
 // Estaba cargada como recuperación pero no tenía nada para recuperar: pasa a clase extra y se le devuelve la clase descontada.
 async function pasarAExtra(a,hora){
@@ -2260,9 +2310,13 @@ document.addEventListener("click",async e=>{
     case "asHoy": S.asFecha=hoyISO; render(); break;
     case "marca": if(A) await marcar(A,b.dataset.hora,b.dataset.e); break;
     case "asRecAdd": openAsRecAdd(b.dataset.hora); break;
+    case "asMover": openMover(b.dataset.hora); break;
+    case "asMoverAl": if(A) openMoverHora(A,b.dataset.hora); break;
+    case "asMoverOk": if(A){ const {desde,hasta}=b.dataset; closeSheet(); if(await moverHoyStaff(A,S.asClub,S.asFecha,desde,hasta)){ toast(`${nombreCorto(A.nombre)}: hoy viene a las ${hasta} en vez de las ${desde}`); render(); } } break;
+    case "asMoverNo": if(A){ const {desde,hasta}=b.dataset; if(await deshacerMovida(A,S.asClub,S.asFecha,desde,hasta)){ toast(`${nombreCorto(A.nombre)} vuelve a las ${desde}`); render(); } } break;
     case "asTodos": { const h=b.dataset.hora; const t=turnos(S.asClub).find(x=>x.dia===isoDate(S.asFecha).getDay()&&x.hora===h); if(!t) break; const E=asistEstado(t); let n=0;
       E.marcar.forEach(a=>{ const k=`${a.id}|${h}`; if(!S.asMarcas[k]){ S.asMarcas[k]="vino"; n++; } });
-      E.recs.forEach(a=>{ const k=`${a.id}|${h}`; if(!S.asMarcas[k]){ S.asMarcas[k]="recuperando"; n++; } });
+      E.recs.forEach(a=>{ const k=`${a.id}|${h}`; const mv=S.avisos.some(v=>v.tipo==="recupera"&&v.movida&&v.alumnoId===a.id&&v.fecha===S.asFecha&&v.hora===h); if(!S.asMarcas[k]){ S.asMarcas[k]=mv?"vino":"recuperando"; n++; } });
       render(); if(n&&await guardarAsist()) toast(`${n} presente${n===1?"":"s"} a las ${h}. Si alguno faltó, tocá ✗.`); break; }
     case "asOpen": { S.asOpen=S.asOpen||new Set(); const k=b.dataset.k; if(S.asOpen.has(k)) S.asOpen.delete(k); else S.asOpen.add(k); render(); break; }
     case "asAbrir": { S.asAbrir=S.asAbrir||new Set(); S.asAbrir.add(`${b.dataset.id}|${b.dataset.hora}`); render(); break; }

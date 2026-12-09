@@ -133,9 +133,9 @@ function misClases(dias = 14, rango = null) {
   const n = rango ? Math.round((rango.hasta - rango.desde) / DIA_MS) + 1 : dias;
   for (let i = 0; i < n; i++) {
     const d = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate() + i); const f = toISO(d);
-    horariosEn(a, f).filter(h => Number(h.dia) === d.getDay()).forEach(h => out.push({ fecha: f, hora: h.hora, club: clubH(a, h), nivel: h.nivel || a.categoria || "", tipo: "fija" }));
+    horariosEn(a, f).filter(h => Number(h.dia) === d.getDay() && !P.avisos.some(v => v.tipo === "ausencia" && v.movida && v.fecha === f && v.hora === h.hora)).forEach(h => out.push({ fecha: f, hora: h.hora, club: clubH(a, h), nivel: h.nivel || a.categoria || "", tipo: "fija" }));
   }
-  P.avisos.filter(v => v.tipo === "recupera" && v.fecha >= toISO(ini) && !esVuelta(v.fecha, v.hora)).forEach(v => out.push({ fecha: v.fecha, hora: v.hora, club: v.club, nivel: v.nivel || "", tipo: "recupera", extra: v.extra === true }));
+  P.avisos.filter(v => v.tipo === "recupera" && v.fecha >= toISO(ini) && !esVuelta(v.fecha, v.hora)).forEach(v => out.push({ fecha: v.fecha, hora: v.hora, club: v.club, nivel: v.nivel || "", tipo: "recupera", extra: v.extra === true, ...(v.movida ? { movida: v.movida } : {}) }));
   return out.filter(c => inicioDe(c.fecha, c.hora).getTime() > corte && (!a.inicio || c.fecha >= a.inicio))
     .map(c => { const vuelve = esVuelta(c.fecha, c.hora); return { ...c, vuelve, susp: esSusp(c.club, c.fecha, c.hora), aus: vuelve ? null : P.avisos.find(v => v.tipo === "ausencia" && v.fecha === c.fecha && v.hora === c.hora) }; })
     .sort((x, y) => (x.fecha + x.hora).localeCompare(y.fecha + y.hora));
@@ -817,7 +817,7 @@ const recCancelada = v => P.avisos.some(x => x.tipo === "recupera" && x.fecha ==
 // Si el aviso le dejó una clase para recuperar, se la descuenta (y si ya la usó en otro lado, no puede volver solo).
 // Si avisó con menos de 24 h o tiene paquete, vuelve sin descontar nada.
 function volverInfo(v) {
-  const a = P.a; if (!a || !v || v.tipo !== "ausencia" || recCancelada(v)) return { ok: false, nota: "" };
+  const a = P.a; if (!a || !v || v.tipo !== "ausencia" || v.movida || recCancelada(v)) return { ok: false, nota: "" };
   if (inicioDe(v.fecha, v.hora).getTime() - Date.now() < anticipacionMs(false)) return { ok: false, nota: "Ya empieza la clase: escribile a Gabriel" };
   if (libresDe(v.club, v.fecha, v.hora) <= 0) return { ok: false, nota: "Tu lugar ya lo tomó otra persona" };
   if (v.conRecupero && !esPaquete(a) && (a.recuperar || 0) < 1) return { ok: false, nota: "Ya usaste esa clase para recuperar" };
