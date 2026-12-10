@@ -289,7 +289,7 @@ async function guardarCatAlumno(a){
   if(!cambios.length){ closeSheet(); return; }
   if(!S.esOwner) data.ultCambioProfe={fecha:hoyISO,cambios};
   const ok=await safe(()=>colA().doc(a.id).update(data));
-  if(ok){ closeSheet(); toast(`${a.nombre}: ${cambios.join(" · ")}`);
+  if(ok){ closeSheet(); toast(`${a.nombre}: ${cambios.join(" · ")}`); if(data.horarios){ Object.assign(a,data); ajustarFeriados(a); }
     if(!S.esOwner) avisarDueno(`${nomProfe()} cambió a ${a.nombre}`,`${cambios.join(" · ").replace(/^./,c=>c.toUpperCase())}${data.horarios?" (desde hoy). Revisá la cuota si cambia la cantidad de clases del mes.":"."}`); }
 }
 /* Horarios con alumnos fijos que todavía no tienen categoría (Esteban ve solo los de Jump). */
@@ -2167,7 +2167,29 @@ async function verComprobante(a){
 async function setRec(a,delta,fecha=hoyISO,quitarDe=null,manual=false){ const pend=recPendAvisos(a); const p=recCambio(a,delta,fecha,quitarDe,manual);
   const ok=await safe(async()=>{ const bt=S.db.batch(); bt.update(colA().doc(a.id),p); pend.forEach(v=>bt.update(S.db.doc("avisos/"+v.id),{contado:true})); await bt.commit(); });
   if(ok){ Object.assign(a,p); pend.forEach(v=>v.contado=true); } return ok; }
-const recPrev=a=>({recuperar:a.recuperar||0,recVence:{...(a.recVence||{})}});
+// Feriados y suspensiones ya cargadas a futuro: al cambiarle el horario a un alumno, se acomodan solas.
+// Si dejó ese día, se le saca la clase para recuperar que le había dado el feriado; si pasó a ese día, se le da.
+async function ajustarFeriados(a){
+  const su=S.suspT||{}; const FV=firebase.firestore.FieldValue; const yo=S.esOwner?"Gabriel":"Esteban"; let n=0;
+  const fechas=[...new Set(Object.keys(su).map(k=>k.split("|")[1]).filter(f=>f&&f>=hoyISO))].sort();
+  for(const f of fechas){ const dw=isoDate(f).getDay();
+    for(const club of CLUBES){
+      if(!Object.keys(su).some(k=>k.startsWith(`${club}|${f}|`))) continue;
+      const susp=h=>su[suspKey(club,f,h)]||su[suspKey(club,f,"*")];
+      const ref=S.db.doc(`asistencia/${f}_${club}`); let mk={};
+      try{ const s=await ref.get(); mk=(s.exists&&s.data().marcas)||{}; }catch(e){ continue; }
+      const tiene=new Set(a.activo===false||(a.inicio&&a.inicio>f)?[]:horariosEn(a,f).filter(h=>Number(h.dia)===dw&&clubH(a,h)===club&&susp(h.hora)).map(h=>h.hora));
+      const recup=h=>S.avisos.some(v=>v.alumnoId===a.id&&v.tipo==="recupera"&&v.fecha===f&&v.hora===h);
+      const dm={},dq={};
+      Object.keys(mk).filter(k=>k.startsWith(a.id+"|")&&mk[k]==="lluvia").forEach(k=>{ const h=k.split("|")[1]; if(!tiene.has(h)&&!recup(h)){ dm[k]=FV.delete(); dq[k]=FV.delete(); } });
+      tiene.forEach(h=>{ const k=`${a.id}|${h}`; if(!mk[k]){ dm[k]="lluvia"; dq[k]=yo; } });
+      const ks=Object.keys(dm); if(!ks.length) continue;
+      if(!(await safe(()=>ref.set({fecha:f,club,marcas:dm,quien:dq},{merge:true})))) continue;
+      for(const k of ks){ const d=dm[k]==="lluvia"?1:-1; await setRec(a,d,f,d<0?venceDe(f):null); n+=d; }
+    }
+  }
+  return n;
+}const recPrev=a=>({recuperar:a.recuperar||0,recVence:{...(a.recVence||{})}});
 const recVolver=(a,p)=>safe(()=>colA().doc(a.id).update(p)).then(ok=>{ if(ok) Object.assign(a,p); return ok; });
 
 /* ---------- Events ---------- */
@@ -2392,7 +2414,9 @@ document.addEventListener("submit",async e=>{
         Object.keys(nuevo).forEach(m=>{ if(!pagoReal(pagos[m])) pagos[m]=nuevo[m]; });
         data.pagos=pagos; data.inicio=ini; data.promo=pv?{precioClase:pv,meses:dur,modo,hasta:Object.keys(nuevo).sort().pop()}:{modo}; } }
     { const i2=$("#aIni2"); if(id&&i2){ const ant=i2.dataset.ant==="1"; if(ant&&!prevA.antiguo) data.antiguo=true; else if(!ant&&i2.value&&(i2.value!==i2.dataset.orig||prevA.antiguo)){ data.inicio=i2.value; data.antiguo=false; if(!prevA.promo) data.inicioManual=true; } } }
-    if(id){ data.activo=$("#aAct").checked; if(await safe(async()=>{ const bt=S.db.batch(); bt.update(colA().doc(id),data); pendA.forEach(v=>bt.update(S.db.doc("avisos/"+v.id),{contado:true})); await bt.commit(); },"Guardado")) closeSheet(); }
+    if(id){ data.activo=$("#aAct").checked; if(await safe(async()=>{ const bt=S.db.batch(); bt.update(colA().doc(id),data); pendA.forEach(v=>bt.update(S.db.doc("avisos/"+v.id),{contado:true})); await bt.commit(); },"Guardado")){ closeSheet();
+      // Cambió el horario: los feriados ya cargados se acomodan (saca o da la clase para recuperar).
+      if(JSON.stringify(prevA.horarios||[])!==JSON.stringify(data.horarios||[])){ const aa=S.alumnos.find(x=>x.id===id); if(aa){ Object.assign(aa,data); const d=await ajustarFeriados(aa); if(d) toast(`${nombreCorto(aa.nombre)}: feriados acomodados al horario nuevo (${d>0?"+":""}${d} para recuperar)`); } } } }
     else { data.activo=true; data.tipo="Grupal"; data.pagos={}; data.alta=hoyISO;
       { const ini=($("#aIni")||{}).value||hoyISO; const pv=Number(($("#aPromo")||{}).value)||0; const modo=(f.querySelector('[data-act="pmModo"][aria-pressed="true"]')||{}).dataset.m||"este";
         data.inicio=ini; if(data.horarios.length&&(data.precioClase||pv)){ const dur=Number((f.querySelector('[data-act="pmDur"][aria-pressed="true"]')||{dataset:{n:1}}).dataset.n)||1; const pl=planPrimerMes(data,ini,pv,modo,dur); data.pagos=pl.pagos; data.promo=pv?{precioClase:pv,meses:dur,modo,hasta:Object.keys(pl.pagos).sort().pop()}:{modo}; } }
