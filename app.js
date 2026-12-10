@@ -213,7 +213,8 @@ function turnos(club,todos=false){
 // Turno vacío "en la punta" (sin clase antes o sin clase después ese día): abrirlo es sumar una hora de profe y de cancha,
 // así que para recuperar se ofrece solo como último recurso (si al alumno no le queda otro lugar de su nivel antes de que se le venza).
 // Un turno vacío entre dos turnos con gente se ofrece normal, a cualquier categoría.
-const GRILLA={clubes:["JUMP"],dias:[1,2,3,4,5],horas:["16:30","17:30","18:30","19:30","20:30","21:30"]};
+// Jueves: Jump no abre desde el 10/12/2026 (Esteban da los jueves en Espacio La 10).
+const GRILLA={clubes:["JUMP"],dias:[1,2,3,5],horas:["16:30","17:30","18:30","19:30","20:30","21:30"]};
 function turnosGrilla(club,todos=false){
   const ts=turnos(club,todos); const ya=new Set(ts.map(t=>`${t.club}|${t.dia}|${t.hora}`));
   GRILLA.clubes.filter(c=>!club||c===club).forEach(c=>GRILLA.dias.forEach(d=>GRILLA.horas.forEach(h=>{
